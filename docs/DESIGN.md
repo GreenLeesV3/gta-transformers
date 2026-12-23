@@ -176,7 +176,7 @@ and the robot wears that vehicle's textures so both forms belong together.
 * `radio.rs` plays one line at a time on a sound channel of its own (Windows' waveOut); what matters more cuts in with a fade of 40 ms. Without a sound
   device the player keeps his voice.
 * The driver: the hidden player was seen again once he sat in the car **[seen in the game]**. He is hidden after he gets in, by the visible flag and by an alpha
-  of 0, and again whenever GTA shows him **[tested outside the game only]**.
+  of 0, and again whenever GTA shows him **[works in the game]**.
 
 ## Risks
 

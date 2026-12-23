@@ -20,6 +20,8 @@ wears that car's doors, fenders, wheels and paint.
 | A GTA car as his vehicle form, its pieces and paint on the robot | played in the game |
 | Fists, gun and plasma that hurt people and cars; damage to him; police | played in the game; strengths are still guesses |
 | Solid cars and people | played in the game |
+| Picking up and throwing people, vehicles and things of the street | played in the game |
+| A radio voice made of songs, and nobody at the wheel | played in the game |
 | His own weapon effects and sounds | in, not yet judged in the game |
 | Lock-on that prefers who is near or shoots at you | tested outside the game only |
 | Other characters, flying, shooting as a car | not yet |
