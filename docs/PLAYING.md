@@ -55,7 +55,7 @@ Jump at a wall that is flat across his whole width, about 4 m, and keep pushing 
 | `fight` | `yes` | `no`: he hurts nobody and nobody notices him |
 | `map` | filled in | the folder with GTA's collision |
 | `sound`, `volume` | `yes`, `0.5` | his own sounds, 0 to 1 |
-| `voice`, `voice_volume` | `yes`, `0.7` | he speaks through his radio, if you have a [voice pack](VOICE.md) |
+| `voice`, `voice_volume` | `yes`, `0.7` | he speaks [through his radio](VOICE.md) |
 | `mouse`, `stick`, `invert` | `1.0`, `1.0`, `no` | camera |
 | `jump` | `1.25` | how quick a jump is: 1.0 as in the original, more is heavier (0.5 to 2.0) |
 | `timing` | `yes` | writes how long things take to `log.txt` |

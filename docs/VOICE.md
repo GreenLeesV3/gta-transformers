@@ -1,11 +1,14 @@
 # His radio voice
 
-With a voice pack he speaks through his radio: the player's own remarks are silenced while you are a Transformer, and a line from the pack is played
+He speaks through his radio: the player's own remarks are silenced while you are a Transformer, and a line from the pack is played
 on the same occasions. Switched back, you hear the player's own voice again. Without a pack nothing changes.
 
-**No pack comes with this project.** You make your own, and if it is cut from songs or films it is for you alone: do not publish it.
+BumbleBee's pack is in `voice/BumbleBee`: 264 short lines, cut together from songs with radio tuning between them. They contain explicit language. The songs belong
+to their owners, and the lines are not under this project's licence: see [THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md).
 
-## Using one
+## Using another
+
+`scripts/Install.ps1` puts BumbleBee's in by itself. For one of your own:
 
 1. Name it in `local.json` in the project's folder: `"voice": "D:/somewhere/my-pack.zip"` (a zip or a folder).
 2. Run `scripts/Install.ps1`. It is copied to `GtaTransformers/voice/BumbleBee` beside the game; removing the mod removes it.
@@ -20,7 +23,7 @@ on the same occasions. Switched back, you hear the player's own voice again. Wit
 ```
 
 The files are WAV: one channel, 48,000 Hz, 16 bits. `mood` is `normal` or `angry`; angry ones are used from three stars on, or after three crashes within
-20 seconds. Other moods are ignored.
+20 seconds. Other moods are ignored, and so are events that are not in this table: 168 of BumbleBee's lines are used so far.
 
 | `event` | When |
 |---|---|

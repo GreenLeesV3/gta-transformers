@@ -19,6 +19,7 @@
 !/scripts/
 !/docs/
 !/patches/
+!/voice/
 
 # Second layer: data and build output, even inside the folders above.
 *.rpf
@@ -42,6 +43,8 @@
 *.jpg
 *.mp4
 *.wav
+# His radio lines are the one exception.
+!/voice/**/*.wav
 *.mp3
 *.ogg
 *.zip

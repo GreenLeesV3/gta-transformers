@@ -7,6 +7,8 @@ $objects = git rev-list --objects $Branch | git cat-file '--batch-check=%(object
 if (-not $objects) { throw 'Nothing was looked at.' }
 foreach ($o in $objects) {
     $null, $id, $size, $name = $o -split ' ', 4
+    # His radio lines: short, and sounds only.
+    if ($name -match '^voice/\w+/audio/[\w/]+\.wav$' -and [int]$size -le 500KB) { continue }
     if ($name -match '\.(rpf|y[a-z]{2,3}|dds|gcol|jsonl|dat|ghg|gsc|asi|dll|exe|lib|pdb|bin|bmp|png|jpe?g|mp4|wav|ogg|zip|7z|log|dmp)$' -and $name -notmatch '\.(yml|yaml)$') { $bad.Add("$name`: a kind of file that does not belong here") }
     if ([int]$size -gt 200KB) { $bad.Add("$name`: $size bytes, too large for something written by hand") }
 }

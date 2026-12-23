@@ -1,5 +1,4 @@
 # Puts a voice pack (a folder or a zip, see docs/VOICE.md) into a GtaTransformers folder. Only its list and its WAV files are taken.
-# The pack is yours: it stays on this PC and is never part of this project.
 param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To, [string]$Character = 'BumbleBee')
 $ErrorActionPreference = 'Stop'
 $target = [IO.Path]::GetFullPath((Join-Path $To "voice/$Character"))
@@ -7,6 +6,8 @@ $zipped = Test-Path -LiteralPath $From -PathType Leaf
 $list = if ($zipped) { $From } else { Join-Path $From 'manifest.json' }
 if (-not (Test-Path -LiteralPath $list)) { throw "No voice pack: $list is missing." }
 $is = (Get-FileHash -LiteralPath $list -Algorithm SHA256).Hash
+# In a folder a sound can change without its list.
+if (-not $zipped) { $all = Get-ChildItem -LiteralPath $From -Recurse -File; $is += " $(($all | Measure-Object Length -Sum).Sum) $(($all.LastWriteTimeUtc | Measure-Object -Maximum).Maximum.Ticks)" }
 $mark = Join-Path $target 'source.txt'
 if ((Get-Content -LiteralPath $mark -ErrorAction Ignore) -eq $is) { return "The voice pack is there already." }
 # An older pack makes way as a whole.

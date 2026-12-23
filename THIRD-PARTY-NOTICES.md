@@ -1,7 +1,7 @@
 # Notices
 
-This project's own code is under MIT or Apache 2.0, at your choice (`LICENSE-MIT`, `LICENSE-APACHE`). One file is not:
-`patches/RageOpenV.patch` changes a GPL-3.0 program and is itself under GPL-3.0.
+This project's own code is under MIT or Apache 2.0, at your choice (`LICENSE-MIT`, `LICENSE-APACHE`). Two things are not:
+`patches/RageOpenV.patch` changes a GPL-3.0 program and is itself under GPL-3.0, and the sounds in `voice/` belong to others (see below).
 
 ## From the author's earlier project, `gta-skate-bridge`
 
@@ -28,6 +28,19 @@ Optional and separate: [All MP Vehicles in SP](https://github.com/sruckstar/gta5
 downloaded and take them out again. No code of theirs is used.
 
 **Do not share a finished build.** It contains parts converted from both games, and loaders whose authors do not allow passing them on.
+
+## The radio voice
+
+The lines in `voice/BumbleBee` are cut together from short excerpts of the songs below. The songs belong to their artists and labels, and **the licences of this
+project do not cover these files**. Whoever holds the rights and wants something removed: please open an issue.
+
+2Pac: Troublesome '96, When We Ride; 3 Doors Down: Duck and Run, Going Down in Flames, Let Me Go; Alabama: I'm in a Hurry; Alan Jackson: Don't Rock
+the Jukebox; Big & Rich: Save a Horse; Buckcherry: Sorry; Chief Keef: I Don't Like; Creedence Clearwater Revival: Bad Moon Rising; Dierks Bentley:
+Free and Easy, What Was I Thinkin'; DMX: Party Up; Dr. Dre: What's the Difference; Easton Corbin: All Over the Road; Eazy-E: Nobody Move; Green Day:
+American Idiot; Judas Priest: Painkiller; Kendrick Lamar: Alright; Kid Cudi: Mr. Rager, Pursuit of Happiness; Lil Jon & the East Side Boyz: Get Low;
+Limp Bizkit: Rollin'; Linkin Park: Bleed It Out, What I've Done; Nickelback: Burn It to the Ground; Outkast: Ms. Jackson; Patsy Cline: Crazy; Rodney
+Atkins: Take a Back Road; Sick Puppies: You're Going Down; The Marshall Tucker Band: Can't You See; Tracy Byrd: Drinkin' Bone; Twisted Sister: We're
+Not Gonna Take It; Waylon Jennings: Theme from The Dukes of Hazzard; Westside Connection: Call 9-1-1; WILLOW: maybe it's my fault, Wait a Minute!.
 
 ## Games
 

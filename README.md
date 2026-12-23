@@ -66,7 +66,7 @@ As a car you have GTA's own controls; T or Y changes back. More in **[docs/PLAYI
 | [INSTALL](docs/INSTALL.md) | what you need, step by step, updating, removing, help with errors |
 | [PLAYING](docs/PLAYING.md) | controls, fighting, settings, choosing another car |
 | [DESIGN](docs/DESIGN.md) | how it works inside, and what was measured |
-| [VOICE](docs/VOICE.md) | giving him a radio voice with your own lines |
+| [VOICE](docs/VOICE.md) | his radio voice, and using your own lines |
 | [LIBRARY-ISSUES](docs/LIBRARY-ISSUES.md) | what the character library needed changed for this |
 | [CONTRIBUTING](CONTRIBUTING.md) | reporting problems, tests, rules |
 | [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md) | whose work this builds on |
@@ -82,10 +82,11 @@ As a car you have GTA's own controls; T or Y changes back. More in **[docs/PLAYI
 | `tools/stage` | a stand-in for GTA, to test the finished plugin without the game |
 | `scripts` | setup, build, install, tests |
 | `patches` | changes to the character library and to the pack loader |
+| `voice` | his radio lines |
 
 ## Licence
 
 The code is yours to use under either the [MIT](LICENSE-MIT) or the [Apache 2.0](LICENSE-APACHE) licence, at your choice;
-`patches/RageOpenV.patch` is GPL-3.0. That covers this project's code only and gives no rights to either game, its content or its trademarks.
+`patches/RageOpenV.patch` is GPL-3.0, and the song excerpts in `voice/` belong to [their owners](THIRD-PARTY-NOTICES.md). That covers this project's code only and gives no rights to either game, its content or its trademarks.
 
 This is an unofficial fan project, not affiliated with or endorsed by Rockstar Games, Take-Two, Hasbro, Activision, Traveller's Tales or Paramount.
