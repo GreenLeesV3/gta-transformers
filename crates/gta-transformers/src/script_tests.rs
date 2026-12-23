@@ -50,8 +50,14 @@ struct Gta {
     crimes: usize,
     /// GTA refuses to make vehicles.
     no_cars: bool,
-    /// Objects of GTA's own (numbers from 80), those it never moves, and who is held as a mission's.
-    fixed: HashSet<i32>,
+    /// Objects of GTA's own (numbers from 80), those it does not move, how hard a jolt changes that (0: none does), whether a new piece breaks off
+    /// then, and who is held as a mission's.
+    fixed: BTreeMap<i32, (f32, bool)>,
+    /// What a new object of the posts' model is like.
+    copies: Option<(f32, bool)>,
+    /// GTA moves things and people by itself.
+    moves: bool,
+    probe: [Vec3; 2],
     kept: HashSet<i32>,
     posts: HashSet<i32>,
 }
@@ -73,7 +79,10 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
         ceiling: false,
         given_away: 0,
         no_cars: false,
-        fixed: HashSet::new(),
+        fixed: BTreeMap::new(),
+        copies: None,
+        moves: false,
+        probe: [Vec3::ZERO; 2],
         kept: HashSet::new(),
         posts: HashSet::new(),
         most: 200,
@@ -102,9 +111,25 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
                 g.next += 1;
                 let id = g.next;
                 g.things.insert(id, person(Vec3::new(v(1), v(2), v(3))));
+                if a[0] == 77 { g.posts.insert(id); if let Some(c) = g.copies { g.fixed.insert(id, c); } }
                 [id as u64, 0, 0]
             }
-            h::DELETE_OBJECT => { let id = unsafe { *(a[0] as *const i32) }; assert!(g.things.remove(&id).is_some()); [0; 3] }
+            h::APPLY_FORCE_TO_ENTITY => {
+                assert!(a[8] == 0 && a[11] == 1 && (a[1] == 3) == (e >= 80));
+                let j = Vec3::new(v(2), v(3), v(4));
+                match g.fixed.get(&e).copied() {
+                    Some((needs, off)) if a[1] == 3 && needs > 0. && j.length() >= needs => {
+                        let whole = g.things[&e].clone();
+                        let id = if off { g.next += 1; g.next } else { g.fixed.remove(&e); e };
+                        g.things.insert(id, Thing { speed: j, solid: true, frozen: false, ..whole });
+                        g.posts.insert(id);
+                    }
+                    Some(_) => {}
+                    None => g.things.get_mut(&e).unwrap().speed += j,
+                }
+                [0; 3]
+            }
+            h::DELETE_OBJECT => { let id = unsafe { *(a[0] as *const i32) }; assert!(g.things.remove(&id).is_some()); g.kept.remove(&id); [0; 3] }
             h::SET_ENTITY_COORDS_NO_OFFSET => {
                 let at = Vec3::new(v(1), v(2), v(3));
                 g.things.get_mut(&e).unwrap().at = at;
@@ -130,7 +155,7 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::SET_ENTITY_AS_NO_LONGER_NEEDED => { let id = unsafe { *(a[0] as *const i32) }; g.given_away += 1; g.kept.remove(&id); if id > 100 { g.things.remove(&id); } [0; 3] }
             h::SET_PED_INTO_VEHICLE => { g.seat = Some(a[1] as i32); [0; 3] }
             h::IS_PED_IN_VEHICLE => one(g.seat == Some(a[1] as i32)),
-            h::SET_ENTITY_VELOCITY => { if g.fixed.contains(&e) { return [0; 3] } g.things.get_mut(&e).unwrap().speed = Vec3::new(v(1), v(2), v(3)); [0; 3] }
+            h::SET_ENTITY_VELOCITY => { if g.fixed.contains_key(&e) { return [0; 3] } g.things.get_mut(&e).unwrap().speed = Vec3::new(v(1), v(2), v(3)); [0; 3] }
             // As in GTA: along its nose, whatever it did before.
             h::SET_VEHICLE_FORWARD_SPEED => { g.things.get_mut(&e).unwrap().speed = Vec3::Y * v(1); [0; 3] }
             h::GET_ENTITY_VELOCITY => { let p = g.things[&e].speed; [f(p.x), f(p.y), f(p.z)] }
@@ -170,6 +195,18 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::CREATE_CAM => { g.cameras += 1; [55, 0, 0] }
             h::DESTROY_CAM => { g.cameras -= 1; [0; 3] }
             h::RENDER_SCRIPT_CAMS => { g.scripted_camera = a[0] != 0; [0; 3] }
+            h::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE => { g.probe = [Vec3::new(v(0), v(1), v(2)), Vec3::new(v(3), v(4), v(5))]; [0; 3] }
+            // Where things move, there is flat ground.
+            h::GET_SHAPE_TEST_RESULT if g.moves => {
+                let [from, to] = g.probe;
+                let hit = from.z > 30. && to.z < 30.;
+                let at = from.lerp(to, (from.z - 30.) / (from.z - to.z).max(1e-6));
+                let set = |k: usize, p: Vec3| unsafe { let mut w = Vector::default(); (w.x, w.y, w.z) = (p.x, p.y, p.z); (a[k] as *mut Vector).write(w) };
+                if hit { set(2, at); set(3, Vec3::Z) }
+                unsafe { (a[1] as *mut i32).write(i32::from(hit)) }
+                [2, 0, 0]
+            }
+            h::GET_GROUND_Z_FOR_3D_COORD if g.moves => { unsafe { (a[3] as *mut f32).write(30.) } one(true) }
             h::GET_SHAPE_TEST_RESULT => { unsafe { (a[2] as *mut Vector).write(Vector::default()); (a[1] as *mut i32).write(i32::from(g.ceiling)) } [2, 0, 0] }
             h::GET_WATER_HEIGHT => { if let Some(z) = g.water { unsafe { (a[3] as *mut f32).write(z) } } one(g.water.is_some()) }
             h::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME => { let t = unsafe { std::ffi::CStr::from_ptr(a[0] as _) }.to_str().unwrap().into(); g.said.push(t); [0; 3] }
@@ -229,7 +266,19 @@ impl<'a> Play<'a> {
         let s = Script::new(n, Config::default(), models, Pictures::new("tfx", &["one".into()]), link, |t| println!("{t}"));
         Self { g, e, s, now: 0. }
     }
-    fn tick(&mut self, toggled: bool) { self.now += 0.02; self.s.tick(self.now, &NoKeys, toggled) }
+    fn tick(&mut self, toggled: bool) {
+        self.now += 0.02;
+        {
+            let g = &mut *self.g.borrow_mut();
+            for (id, t) in &mut g.things {
+                // Our own parts are placed, and never let loose.
+                if !g.moves || *id < 20 || t.frozen || t.car || g.fixed.contains_key(id) || (*id > 100 && !g.posts.contains(id)) { continue }
+                t.speed.z -= 9.8 * 0.02;
+                t.at += t.speed * 0.02;
+                if t.at.z < 30.3 { (t.at.z, t.speed) = (30.3, Vec3::ZERO) }
+            }
+        }
+        self.s.tick(self.now, &NoKeys, toggled) }
     fn run(&mut self, ticks: usize) { for _ in 0..ticks { self.e.answer(); self.tick(false) } }
     fn begin(&mut self) {
         self.e.parts = vec![(0, pose(1.)), (1, pose(2.)), (1, pose(3.))];
@@ -696,8 +745,15 @@ fn the_lock_holds_until_it_is_pressed_again_or_the_other_is_dead() {
 }
 #[test]
 fn he_picks_up_people_cars_and_things_and_throws_them() {
-    // Who, how he takes it, and the pack's own number for it.
-    for (name, id, hold) in [("a person", 20, Hold::Small), ("a car", 60, Hold::Block), ("a post", 80, Hold::Pole), ("something that cannot move", 81, Hold::Pole)] {
+    // Things of the street are fixed: how hard a jolt tears them loose (0: none), whether a new piece breaks off then, and the same for a copy.
+    type Fixed = Option<(f32, bool)>;
+    let all: [(&str, i32, Hold, Fixed, Fixed); 8] = [
+        ("a person", 20, Hold::Small, None, None), ("a car", 60, Hold::Block, None, None), ("a loose post", 80, Hold::Pole, None, None),
+        ("a fixed post", 81, Hold::Pole, Some((3., false)), None), ("a well fixed post", 82, Hold::Pole, Some((15., false)), None),
+        ("a post that breaks off", 83, Hold::Pole, Some((6., true)), None), ("a post only a copy of which moves", 84, Hold::Pole, Some((0., false)), None),
+        ("a post that nothing moves", 85, Hold::Pole, Some((0., false)), Some((0., false))),
+    ];
+    for (name, id, hold, fixed, copies) in all {
         for thrown in [true, false] {
             println!("== {name}, thrown: {thrown}");
             let (e, mut link) = engine();
@@ -709,50 +765,54 @@ fn he_picks_up_people_cars_and_things_and_throws_them() {
             let foot = him + Vec3::Y * 3.;
             {
                 let mut g = p.g.borrow_mut();
+                g.moves = true;
+                g.copies = copies;
                 g.things.insert(id, Thing { car: id == 60, health: if id == 60 { 1000 } else { 200 }, ..person(foot) });
                 if id >= 80 { g.posts.insert(id); }
-                if id == 81 { g.fixed.insert(id); }
+                if let Some(f) = fixed { g.fixed.insert(id, f); }
             }
             p.run(30);
             let o = p.e.seen.offer.expect("offered");
             assert_eq!((o.id, o.hold), (id, hold));
-            if id != 20 { assert!(id == 80 || id == 81 || p.e.others == 1) }
+            if id == 60 { assert_eq!(p.e.others, 1) }
             // The library has it in his hands, over his head and turned over.
             let hands = him + Vec3::new(0., 0.4, 5.4);
-            p.e.load = Some(Load { id, grip: Some(Pose { position: hands, rotation: Quat::from_rotation_x(std::f32::consts::PI) }) });
-            p.run(30);
-            {
-                let g = p.g.borrow();
-                let t = &g.things[&id];
-                assert!(p.e.seen.offer.is_none() && p.e.others == 0, "he does not run into what he holds");
-                assert!(g.kept.contains(&id), "GTA may not take it away");
-                match id {
-                    20 => assert!(t.speed.length() > 3. && t.speed.z > 0. && !t.frozen && t.solid, "drawn to his hand: {t:?}"),
-                    60 => assert!(t.frozen && !t.solid && (t.at - hands - Vec3::Z * 0.7).length() < 0.01, "on his palms: {t:?}"),
-                    // By its lower end, which now points up: its foot is where GTA counts its place.
-                    _ => assert!(t.frozen && !t.solid && (t.at.z - hands.z).abs() < 0.6, "{t:?} {hands}"),
+            let grip = |up: f32| Some(Load { id, grip: Some(Pose { position: hands + Vec3::Z * up, rotation: Quat::from_rotation_x(std::f32::consts::PI) }) });
+            p.e.load = grip(0.);
+            p.run(60);
+            let far = |p: &Play, from: Vec3| p.g.borrow().things.iter().filter(|(k, t)| (**k == id || p.g.borrow().posts.contains(k)) && !p.g.borrow().fixed.contains_key(k) | (copies.is_some()) && t.at.z > 31.).map(|(_, t)| t.at.distance(from)).fold(99., f32::min);
+            if id == 20 {
+                // He tosses them up and catches them.
+                for k in 0..150 {
+                    let up = (k as f32 * 0.08).sin().max(0.) * 2.;
+                    p.e.load = grip(up);
+                    p.run(1);
+                    let t = p.g.borrow().things[&id].clone();
+                    assert!(t.at.distance(hands + Vec3::Z * up) < 0.8 && !t.frozen && t.solid, "in his hand: {t:?}");
                 }
-            }
+                p.e.load = grip(0.);
+                p.run(10);
+            } else { assert!(far(&p, hands) < 1.2, "in his hands") }
+            assert!(p.e.seen.offer.is_none() && p.e.others == 0, "he does not run into what he holds");
+            assert!(p.g.borrow().kept.iter().any(|k| *k == id || *k > 100), "GTA may not take it away");
             p.e.load = None;
             p.e.released = vec![(id, thrown)];
+            p.run(4);
+            let gone: Vec<(i32, Thing)> = p.g.borrow().things.iter().filter(|(k, _)| **k == id || p.g.borrow().posts.contains(k)).map(|(k, t)| (*k, t.clone())).collect();
+            assert!(gone.iter().any(|(_, t)| !t.frozen && t.solid));
+            assert!(p.g.borrow().crimes > 0 || id >= 80 && !thrown);
+            if id == 60 { assert_eq!(gone[0].1.speed.length() > 20., thrown); p.g.borrow_mut().things.get_mut(&id).unwrap().speed = Vec3::ZERO }
+            // On its way at once, whoever moves it.
             p.run(6);
-            {
-                let g = p.g.borrow();
-                let t = &g.things[&id];
-                assert!(!t.frozen && t.solid);
-                if id != 81 { assert_eq!(t.speed.length() > 20., thrown, "{t:?}") }
-                assert!(g.crimes > 0 || id >= 80 && !thrown);
-            }
-            // It hits a wall.
-            p.g.borrow_mut().things.get_mut(&id).unwrap().speed = Vec3::ZERO;
+            if id != 60 { assert!((far(&p, hands) > 3.) == thrown, "{} m after 0.2 s", far(&p, hands)) }
             p.run(450);
-            {
-                let g = p.g.borrow();
-                let t = &g.things[&id];
-                assert!(!g.kept.contains(&id), "given back to GTA");
-                if id == 20 { assert_eq!(t.health < 100, thrown, "{t:?}") }
-                if id == 81 { assert!(t.at.distance(foot) < 0.01, "put back: {t:?}") }
-            }
+            let g = p.g.borrow();
+            assert!(!g.kept.contains(&id), "given back to GTA");
+            if id == 20 { assert_eq!(g.things[&id].health < 100, thrown) }
+            // Nothing hangs in the air, and only a stump stands where it was.
+            for (k, t) in g.things.iter().filter(|(k, t)| (**k == id || g.posts.contains(k)) && !t.car) { assert!(t.at.z < 31.2 || copies.is_some(), "{k}: {t:?}") }
+            if id == 83 { assert!(g.things[&id].at.distance(foot) < 0.01) }
+            drop(g);
             p.tick(true);
             p.g.borrow_mut().things.remove(&id);
             p.whole();
@@ -768,6 +828,7 @@ fn what_he_holds_is_given_back_however_it_ends() {
             let mut p = Play::new(&mut link, e);
             p.begin();
             let at = p.e.at + Vec3::Y * 3.;
+            p.g.borrow_mut().moves = true;
             p.g.borrow_mut().things.insert(id, Thing { car: id == 60, ..person(at) });
             p.run(20);
             p.e.load = Some(Load { id, grip: Some(pose(12.)) });

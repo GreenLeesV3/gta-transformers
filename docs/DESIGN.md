@@ -148,10 +148,14 @@ and the robot wears that vehicle's textures so both forms belong together.
 * **Collision.** Cars are rows of solid circles for the library, so he stops 1.85 m from their side **[measured]**. In GTA a car that comes at him stops, one he
   walks into is pushed by its size, and people within 1.6 m of a moving robot are thrown aside. Above 6 to 8 m/s it hurts **[guessed]**. Works with `fight = no` too.
 * **Picking up.** `grab.rs` offers the library the nearest one within 3.2 m in front of him; the library decides when he takes, throws or drops it, and says where
-  his hands are. Vehicles and things are frozen, without collision, and placed in the hands every frame; a person stays a ragdoll and is drawn to the hand by speed,
-  so they dangle. While he has it, GTA is told that it is needed, and gets it back afterwards. Thrown: a low arc to the crosshair at 27 (vehicle), 30 (person) or
+  his hands are. Vehicles and things are placed in the hands every frame, without collision. A person is pulled by the hips only, with one jolt a frame, so that arms, legs and
+  head swing freely; how much a jolt does is measured all the time. In a simulation the hips stay within 0.3 to 0.9 m of a hand that tosses them 2 m up, from 30 to 120
+  frames/s and whether a jolt counts 0.15 or 5 times as much as it says **[measured there, not yet in the game]**. While he has it, GTA is told that it is needed, and gets it back afterwards. Thrown: a low arc to the crosshair at 27 (vehicle), 30 (person) or
   36 m/s (thing) **[guessed; the original's 30 to 75 are for its own world]**. A sudden loss of speed counts as the impact and does the harm **[guessed amounts]**.
-  A thing of the map that does not move by itself after the throw is put back and not offered again.
+* **Torn from the ground.** Most things of the street are fixed until something breaks them, and stayed in the air when he let go of them **[seen in the game: a bin and a sign, 3 of 3]**.
+  While he lifts one it gets upward jolts of 3 to 20 m/s, one a frame, until GTA is seen to move it; what breaks off as a new object is what he holds then, and the stump
+  stays. If nothing helps, a loose copy takes its place. And should GTA not move that either, the plugin flies it itself: a thrown arc, a bounce, and it lies there.
+  `log.txt` says which it was, with the model's number.
 * **Damage to him.** The hidden player stands at his feet, solid and unseen, with 20,000 health that is filled up every frame: what is missing was a hit.
   It becomes one of four of the original's hits (7.5, 20, 50, 125 of 1500 health). The limits between them are **guessed**; `log.txt` has the real numbers.
   Off his feet at most every 5 s. After a heavy hit the original spares him for about a second, so shells kill slower than bullets.

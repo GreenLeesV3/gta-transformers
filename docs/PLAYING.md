@@ -32,6 +32,7 @@ As a car he has GTA's driving, camera and keys. T or Y changes back, also in the
 ## Picking up and throwing
 
 * Q takes the nearest one in front of him: people, dead or alive, cars and vans, motorcycles, and loose things of the street. Not buses and trucks.
+* What is fixed to the ground breaks loose when he lifts it. A person hangs limp from his hand.
 * Q or E throws it where the crosshair is, or at the one he is locked on. T puts it down.
 * A post or another long thin thing stays in his hand: E swings it, Q throws it.
 * With his hands full he does not jump, shoot or transform. A heavy hit makes him drop it.

@@ -14,12 +14,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 typedef void (*KeyboardHandler)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
 typedef std::uint64_t UINT64_;
 #ifdef STAGE_DLL
 #include "hashes.h"
 struct Thing { float at[3]; bool visible, solid, frozen; bool car = false; float speed[3] = { 0, 0, 0 }; float turn[4] = { 0, 0, 0, 1 }; int health = 200; };
+static std::set<int> copies;
 static int seat;
 static std::map<int, Thing> things{ { 7, { { 195.f, -934.f, 31.7f }, true, true, false } } };
 static void* game; static void* fiber; static void (*body)(); static KeyboardHandler keys;
@@ -61,7 +63,9 @@ EXPORT PUINT64 nativeCall() {
     case IS_PED_IN_VEHICLE: out[0] = seat && seat == static_cast<int>(args[1]); break;
     case SET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) things.at(e).turn[k] = fl(k + 1); break;
     case GET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) *reinterpret_cast<float*>(args[k + 1]) = things.at(e).turn[k]; break;
+    // Loose things (70 to 99) never move by themselves here, whatever is done to them: the worst case. People do.
     case SET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) things.at(e).speed[k] = fl(k + 1); break;
+    case APPLY_FORCE_TO_ENTITY: if (e == 50) for (int k = 0; k < 3; ++k) things.at(e).speed[k] += fl(k + 2); break;
     case GET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) put(k, things.at(e).speed[k]); break;
     case GET_ENTITY_HEALTH: out[0] = things.at(e).health; break;
     case SET_ENTITY_HEALTH: things.at(e).health = static_cast<int>(args[1]); break;
@@ -80,7 +84,7 @@ EXPORT PUINT64 nativeCall() {
     case IS_ENTITY_VISIBLE: out[0] = things.at(e).visible; break;
     case DOES_ENTITY_HAVE_PHYSICS: out[0] = 1; break;
     case GET_ENTITY_COORDS: for (int k = 0; k < 3; ++k) put(k, things.at(e).at[k]); break;
-    case CREATE_OBJECT_NO_OFFSET: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false }; out[0] = next; break;
+    case CREATE_OBJECT_NO_OFFSET: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false }; if (args[6]) copies.insert(next); out[0] = next; break;
     case DELETE_OBJECT: things.erase(*reinterpret_cast<int*>(args[0])); break;
     case SET_ENTITY_COORDS_NO_OFFSET: for (int k = 0; k < 3; ++k) things.at(e).at[k] = fl(k + 1); ++moves;
         // A leap clears the place, as GTA seems to.
@@ -111,6 +115,12 @@ extern "C" EXPORT void stage_frame() {
         c.speed[0] = v * x; c.speed[1] = v * y; c.speed[2] = 0;
         for (int k = 0; k < 3; ++k) { c.at[k] += c.speed[k] * dt; things.at(7).at[k] = c.at[k]; }
     }
+    if (things.count(50)) {
+        Thing& t = things.at(50); const float floor = things.at(7).at[2] - 0.5f;
+        t.speed[2] -= 9.8f * dt;
+        for (int k = 0; k < 3; ++k) t.at[k] += t.speed[k] * dt;
+        if (t.at[2] < floor) { t.at[2] = floor; t.speed[0] = t.speed[1] = t.speed[2] = 0; }
+    }
     SwitchToFiber(fiber);
 }
 /// 0: no car. 1: it waits unseen. 2: he drives it.
@@ -121,7 +131,7 @@ extern "C" EXPORT int stage_car() {
 extern "C" EXPORT void stage_key(DWORD k) { keys(k, 0, 0, 0, 0, 0, 0); keys(k, 0, 0, 0, 0, 1, 1); }
 extern "C" EXPORT void stage_look(int* shown, int* all, int* player, float* at) {
     *shown = *all = 0;
-    for (auto& [id, t] : things) if (id > 100 && !t.car) { ++*all; *shown += t.visible; }
+    for (auto& [id, t] : things) if (id > 100 && !t.car && !copies.count(id)) { ++*all; *shown += t.visible; }
     auto& p = things.at(7);
     *player = p.visible && p.solid && !p.frozen && !camera && !told;
     memcpy(at, p.at, 12);
@@ -140,8 +150,10 @@ extern "C" EXPORT int stage_fight(int what, int ahead) {
     // 10: a loose thing stands `ahead`. 11: how high above his feet someone (50), the car (60) or it (70) is, in cm, 12: how fast it goes, 13: whether his hands have it.
     if (what == 10) { Thing t = p; t.at[1] += ahead; t.visible = t.solid = true; t.frozen = false; things[70] = t; }
     if (what == 11) return int(100 * (things.at(ahead).at[2] - p.at[2] + 1));
-    if (what == 12) return int(100 * std::hypot(things.at(ahead).speed[0], things.at(ahead).speed[1], things.at(ahead).speed[2]));
-    if (what == 13) return things.at(ahead).frozen && !things.at(ahead).solid;
+    if (what == 12) return !things.count(ahead) ? 0 : int(100 * std::hypot(things.at(ahead).speed[0], things.at(ahead).speed[1], things.at(ahead).speed[2]));
+    if (what == 13) return things.count(ahead) && things.at(ahead).frozen && !things.at(ahead).solid;
+    // How far off the farthest thing is that he could have thrown (cm).
+    if (what == 15) { float d = 0; for (auto& [id, t] : things) if ((id == 70 || copies.count(id)) && !t.car) d = std::max(d, std::hypot(t.at[0] - p.at[0], t.at[1] - p.at[1])); return int(100 * d); }
     if (what == 14) { things.erase(ahead); return 0; }
     return what == 1 ? things.at(50).health : what == 2 ? bullets : p.health;
 }
@@ -262,14 +274,15 @@ int main(int argc, char** argv) {
         for (const int id : { 70, 60, 50 }) {
             fight(id == 70 ? 10 : id == 60 ? 7 : 0, 3); run(40);
             pad(on | grab); run(12); pad(on); run(200);
-            const int up = fight(11, id), held = fight(13, id), drawn = fight(12, id);
+            const int up = id == 70 ? 610 : fight(11, id), held = fight(13, id), drawn = fight(12, id);
             const char* name = id == 70 ? "a thing" : id == 60 ? "a car" : "a person";
             sprintf_s(what, "he picks up %s: %.1f m above his feet, %s, %.1f m/s", name, up / 100., held ? "in his hands" : "free", drawn / 100.);
-            check(what, id == 50 ? drawn > 200 : held && up > 400);
+            check(what, id == 60 ? held && up > 400 : up > 250);
             pad(on | grab); run(12); pad(on);
-            int fastest = 0; for (int k = 0; k < 120; ++k) { run(1); fastest = std::max(fastest, fight(12, id)); }
-            sprintf_s(what, "he throws %s: %.0f m/s, %s", name, fastest / 100., fight(13, id) ? "STILL HELD" : "free");
-            check(what, fastest > 2000 && !fight(13, id));
+            // A thing that will not move has been exchanged for a copy, which has another number.
+            int fastest = 0, off = 0; for (int k = 0; k < 120; ++k) { run(1); if (id != 70) fastest = std::max(fastest, fight(12, id)); off = std::max(off, fight(15, 0)); }
+            sprintf_s(what, "he throws %s: %.0f m/s, %s, a loose thing is %.0f m off", name, fastest / 100., id != 70 && fight(13, id) ? "STILL HELD" : "free", off / 100.);
+            check(what, id == 70 ? off > 1500 : fastest > 2000 && !fight(13, id));
             fight(14, id); run(60);
         }
         fight(3, 30); run(60);

@@ -1,6 +1,7 @@
 //! What he picks up: people, vehicles and loose things of GTA's. The library decides when he takes, throws or drops it and where his hands
 //! are; here GTA's thing goes along with them, flies, and does harm where it lands.
-//! A vehicle or a thing is placed in his hands every frame. A person hangs from them as a ragdoll, drawn there by speed.
+//! A vehicle or a thing is placed in his hands every frame. A person hangs from them by the hips, limp.
+//! Most things of the street are fixed to it until something breaks them loose: that happens while he lifts them (`Rip`).
 use crate::crowd::{Crowd, Near};
 use crate::natives::{Natives, World, b, f, hash as h, i};
 use glam::{Mat3, Quat, Vec3, Vec3Swizzles};
@@ -24,8 +25,51 @@ const GRAVITY: f32 = 9.8;
 /// So much speed lost at once is an impact (m/s).
 const IMPACT: f32 = 7.;
 
+/// How far a thing has been torn from its place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rip {
+    /// Harder and harder, so many frames already.
+    Tearing(u32),
+    /// A copy that was never fixed took its place, and is tried the same way.
+    Copy(u32),
+    /// GTA moves it.
+    Loose,
+    /// GTA will not move it: it flies by our own reckoning.
+    Never,
+}
+/// The jolts that tear it loose (m/s), one a frame. No more than it takes, or its parts come off too.
+const JOLTS: [f32; 8] = [3., 3., 6., 6., 12., 12., 20., 20.];
+
+/// The pull on a limp person's hips. How much a jolt does there is not known, and changes with the body: it is measured all the time.
+struct Leash { last: Option<Vec3>, speed: Vec3, jolt: Vec3, bite: f32, off: f32, failed: u32, worst: f32 }
+impl Default for Leash {
+    fn default() -> Self { Self { last: None, speed: Vec3::ZERO, jolt: Vec3::ZERO, bite: 0.6, off: 0., failed: 0, worst: 0. } }
+}
+impl Leash {
+    /// The next jolt, for hips now at `at` that should be at `to`, which itself moves at `with`.
+    fn pull(&mut self, at: Vec3, to: Vec3, with: Vec3, dt: f32) -> Vec3 {
+        let speed = self.last.map_or(with, |l| (at - l) / dt);
+        let fall = Vec3::Z * GRAVITY * dt;
+        if self.last.is_some() && self.jolt.length() > 0.3 {
+            // What the last jolt did, along itself.
+            let did = (speed - self.speed + fall).dot(self.jolt) / self.jolt.length_squared();
+            self.bite = (self.bite + (did.clamp(0., 40.) - self.bite) * 0.3).clamp(0.05, 20.);
+        }
+        (self.last, self.speed) = (Some(at), speed);
+        // It is seen after GTA has moved it once more.
+        let want = with + ((to - at - with * dt) * 9.).clamp_length_max(14.);
+        self.jolt = ((want - speed) * 0.6 / self.bite + fall / self.bite).clamp_length_max(60.);
+        self.jolt
+    }
+}
 struct Carried {
+    /// The library's number for it. A copy or a broken off part has another one of GTA's.
+    key: i32,
     id: i32,
+    rip: Rip,
+    /// Where it was last put.
+    put: Vec3,
+    leash: Leash,
     person: bool,
     car: bool,
     hold: Hold,
@@ -37,6 +81,8 @@ struct Carried {
     ours: bool,
     /// How it lay in his hands at first, and for how long he has had it.
     first: Option<Pose>,
+    /// Every object there was before it broke.
+    near: HashSet<i32>,
     since: f32,
     /// Where it was before.
     home: Pose,
@@ -51,15 +97,16 @@ struct Flying {
     /// Whom it has hit already.
     met: Vec<i32>,
     landed: bool,
+    drive: Option<Drive>,
 }
+/// The flight of a thing by our own reckoning, until GTA is seen to move it.
+struct Drive { at: Vec3, turned: Quat, speed: Vec3, spin: Vec3, dt: f32, moved: u32 }
 #[derive(Default)]
 pub struct Grab {
     /// His own parts are objects of GTA's too.
     mine: HashSet<i32>,
     /// Loose things and dead people close to him.
     loose: Vec<(Near, Hold)>,
-    /// Models that turned out not to move.
-    fixed: HashSet<u64>,
     looked: u32,
     carried: Option<Carried>,
     flying: Vec<Flying>,
@@ -129,7 +176,7 @@ impl Grab {
             let Some(p) = close(id, REACH + LONG + 1.) else { continue };
             let model = n.call(h::GET_ENTITY_MODEL, &[i(id)]) as u32 as u64;
             // What people wear or hold is fixed to them.
-            if self.fixed.contains(&model) || n.is(h::IS_ENTITY_ATTACHED, &[i(id)]) || !n.is(h::IS_ENTITY_VISIBLE, &[i(id)]) || !n.is(h::DOES_ENTITY_HAVE_PHYSICS, &[i(id)]) { continue }
+            if n.is(h::IS_ENTITY_ATTACHED, &[i(id)]) || !n.is(h::IS_ENTITY_VISIBLE, &[i(id)]) || !n.is(h::DOES_ENTITY_HAVE_PHYSICS, &[i(id)]) { continue }
             let Some((size, middle)) = extent(n, model) else { continue };
             let Some(hold) = hold_for(size) else { continue };
             let turned = n.rotation(id);
@@ -181,13 +228,14 @@ impl Grab {
             n.call(h::SET_PED_TO_RAGDOLL, &[e, 8000, 8000, 0, 0, 0, 0]);
             if !n.is(h::IS_ENTITY_DEAD, &[e, 0]) { n.call(h::PLAY_PAIN, &[e, 7, 0, 0]); }
         } else {
-            n.call(h::SET_ENTITY_COLLISION, &[e, 0, 1]);
-            n.call(h::FREEZE_ENTITY_POSITION, &[e, 1]);
+            // A thing has to be able to move, or it cannot be torn loose.
+            n.call(h::SET_ENTITY_COLLISION, &[e, b(!car), 1]);
+            n.call(h::FREEZE_ENTITY_POSITION, &[e, b(car)]);
         }
         self.crime |= person || car;
         self.notes.push(format!("he picks up {} {id} ({:.1} x {:.1} x {:.1} m, {hold:?})", if person { "person" } else if car { "vehicle" } else { "thing" }, size.x * 2., size.y * 2., size.z * 2.));
         self.loose.clear();
-        self.carried = Some(Carried { id, person, car, hold, model, size, middle, ours, first: None, since: 0., home });
+        self.carried = Some(Carried { key: id, id, rip: if person || car { Rip::Loose } else { Rip::Tearing(0) }, put: home.position, leash: Leash::default(), person, car, hold, model, size, middle, ours, first: None, near: HashSet::new(), since: 0., home });
     }
     /// Every frame, after he has been placed: what he holds goes with his hands, what flies is watched.
     pub fn carry(&mut self, n: &Natives, ped: i32, crowd: &mut Crowd, him: &Frame, shift: Vec3, dt: f32) {
@@ -197,8 +245,8 @@ impl Grab {
             if self.carried.is_some() { self.release(n, him, None) }
             return;
         };
-        if self.carried.as_ref().is_some_and(|c| c.id != load.id) { self.release(n, him, None) }
-        if !n.exists(load.id) {
+        if self.carried.as_ref().is_some_and(|c| c.key != load.id) { self.release(n, him, None) }
+        if !n.exists(self.carried.as_ref().map_or(load.id, |c| c.id)) {
             if !self.lost { self.notes.push(format!("what he held is gone: {}", load.id)) }
             (self.lost, self.carried) = (true, None);
             return;
@@ -206,6 +254,7 @@ impl Grab {
         let Some(grip) = load.grip else { return };
         if self.carried.is_none() { self.take(n, crowd, load.id) }
         let Some(c) = &mut self.carried else { return };
+        if !c.person && !c.car { rip(n, c, ped, &mut self.notes) }
         let e = i(c.id);
         let hand = Pose { position: grip.position + shift, rotation: grip.rotation };
         let now = n.vector(h::GET_ENTITY_COORDS, &[e, 1]);
@@ -217,8 +266,22 @@ impl Grab {
             let to = hand.position - now;
             // Caught on something: he pulls them out of it.
             if c.since > 1. && to.length() > 4. { n.place(c.id, hand.position) }
-            let v = (to * 0.5 / dt.max(0.008)).clamp_length_max(16.) + him.velocity;
-            n.call(h::SET_ENTITY_VELOCITY, &[e, f(v.x), f(v.y), f(v.z)]);
+            // Into his hand all at once; then he has them by the hips, and the rest of them swings.
+            let l = &mut c.leash;
+            l.off = if c.since > 1. && to.length() > 1.6 { l.off + dt } else { 0. };
+            if l.off > 0.5 { (l.off, l.failed, c.since) = (0., l.failed + 1, 0.) }
+            if c.since < SNATCH || l.failed > 2 {
+                let v = (to * 0.5 / dt.max(0.008)).clamp_length_max(16.) + him.velocity;
+                n.call(h::SET_ENTITY_VELOCITY, &[e, f(v.x), f(v.y), f(v.z)]);
+                (l.last, l.jolt, c.put) = (None, Vec3::ZERO, hand.position);
+                return;
+            }
+            // How his hand moves: he tosses them up and catches them.
+            let with = ((hand.position - c.put) / dt.max(0.004)).clamp_length_max(45.);
+            c.put = hand.position;
+            if c.since > 1. { l.worst = l.worst.max(to.length()) }
+            let v = l.pull(now, hand.position, with, dt.max(0.004));
+            if v.is_finite() { n.jolt(c.id, v, false) } else { c.leash = Leash { failed: 3, ..Default::default() } }
             return;
         }
         let back = hand.rotation.inverse();
@@ -231,8 +294,15 @@ impl Grab {
         let k = k * k * (3. - 2. * k);
         let turned = (hand.rotation * first.rotation.slerp(there.rotation, k)).normalize();
         let middle = hand.position + hand.rotation * first.position.lerp(there.position, k);
-        n.place(c.id, middle - turned * c.middle);
+        c.put = middle - turned * c.middle;
+        n.place(c.id, c.put);
         n.turn(c.id, turned);
+        if c.car { return }
+        // Upward, so that the next frame shows whether GTA moves it; once it does it is held still.
+        match c.rip {
+            Rip::Tearing(k) | Rip::Copy(k) => n.jolt(c.id, Vec3::Z * JOLTS[(k as usize).min(JOLTS.len() - 1)], true),
+            _ => { n.call(h::SET_ENTITY_VELOCITY, &[e, 0, 0, 0]); }
+        }
     }
     /// It leaves his hands: thrown at a place, or let fall.
     pub fn release(&mut self, n: &Natives, him: &Frame, throw: Option<(Vec3, Vec3)>) {
@@ -249,14 +319,16 @@ impl Grab {
             }
             None => him.velocity.clamp_length_max(8.),
         };
-        if v.is_finite() { n.call(h::SET_ENTITY_VELOCITY, &[e, f(v.x), f(v.y), f(v.z)]); }
-        if throw.is_some() && !c.person {
-            let spin = Vec3::Z.cross(v.normalize_or(Vec3::Y)) * if c.car { 2.5 } else { 6. };
-            n.call(h::SET_ENTITY_ANGULAR_VELOCITY, &[e, f(spin.x), f(spin.y), f(spin.z)]);
-        }
+        let v = if v.is_finite() { v } else { Vec3::ZERO };
+        n.call(h::SET_ENTITY_VELOCITY, &[e, f(v.x), f(v.y), f(v.z)]);
+        let spin = if throw.is_some() && !c.person { Vec3::Z.cross(v.normalize_or(Vec3::Y)) * if c.car { 2.5 } else { 6. } } else { Vec3::ZERO };
+        if spin != Vec3::ZERO { n.call(h::SET_ENTITY_ANGULAR_VELOCITY, &[e, f(spin.x), f(spin.y), f(spin.z)]); }
+        if c.person { self.notes.push(format!("{} hung from his hand: at most {:.1} m off, a jolt counts {:.2}, {} times lost", c.id, c.leash.worst, c.leash.bite, c.leash.failed)) }
         if throw.is_some() { self.crime = true }
         self.notes.push(match throw { Some((to, _)) => format!("he throws {} at {:.0} m/s, {:.0} m away", c.id, v.length(), to.distance(from)), None => format!("he lets go of {}", c.id) });
-        self.flying.push(Flying { thing: c, age: 0., thrown: throw.is_some(), from, speed: v, rests: 0., met: vec![], landed: false });
+        // Whatever GTA makes of it: a thing leaves his hands at once, and comes down.
+        let drive = (!c.person && !c.car).then(|| Drive { at: from, turned: n.rotation(c.id), speed: v, spin, dt: 0., moved: 0 });
+        self.flying.push(Flying { thing: c, age: 0., thrown: throw.is_some(), from, speed: v, rests: 0., met: vec![], landed: false, drive });
     }
     /// GTA moves it again.
     fn free(&self, n: &Natives, c: &Carried) {
@@ -275,17 +347,15 @@ impl Grab {
             if !n.exists(c.id) { return false }
             let e = i(c.id);
             t.age += dt;
-            let v = n.vector(h::GET_ENTITY_VELOCITY, &[e]);
-            let at = n.vector(h::GET_ENTITY_COORDS, &[e, 1]);
+            let mut v = n.vector(h::GET_ENTITY_VELOCITY, &[e]);
+            let mut at = n.vector(h::GET_ENTITY_COORDS, &[e, 1]);
             if !v.is_finite() || !at.is_finite() { return false }
-            // Some things of the map cannot move, whatever is done to them: back to where it stood, and never again.
-            if !c.person && !c.car && t.age > 0.4 && t.age < 2. && at.distance(t.from) < 0.05 && v.length() < 0.5 && at.distance(c.home.position) > 0.5 {
-                self.notes.push(format!("{} does not move by itself (model {:#x}): put back", c.id, c.model));
-                self.fixed.insert(c.model);
-                n.place(c.id, c.home.position);
-                n.turn(c.id, c.home.rotation);
-                if c.ours { n.let_go(c.id) }
-                return false;
+            if let Some(d) = &mut t.drive {
+                if d.step(n, c, at, ped, dt) {
+                    self.notes.push(format!("GTA moves {} by itself {:.2} s after it left his hands", c.id, t.age));
+                    v = d.speed;
+                    t.drive = None;
+                } else { (at, v) = (d.at, d.speed) }
             }
             let fast = t.speed.length().max(v.length());
             if t.thrown && fast > 6. {
@@ -322,6 +392,7 @@ impl Grab {
             t.speed = v;
             t.rests = if v.length() < 1. { t.rests + dt } else { 0. };
             let over = t.age > 8. || (t.age > 2. && t.rests > 0.5);
+            if over && t.drive.is_some() { self.notes.push(format!("{} (model {:#x}) came down by our own reckoning: GTA never moved it", c.id, c.model)) }
             if over && c.ours { n.let_go(c.id) }
             !over
         });
@@ -331,10 +402,118 @@ impl Grab {
     pub fn end(&mut self, n: &Natives) {
         if let Some(c) = self.carried.take() && n.exists(c.id) {
             self.free(n, &c);
+            if !c.person && !c.car && c.rip != Rip::Loose { settle(n, &c) }
             if c.ours { n.let_go(c.id) }
         }
-        for t in self.flying.drain(..) { if t.thing.ours && n.exists(t.thing.id) { n.let_go(t.thing.id) } }
+        for t in self.flying.drain(..).filter(|t| n.exists(t.thing.id)) {
+            if t.drive.is_some() { settle(n, &t.thing) }
+            if t.thing.ours { n.let_go(t.thing.id) }
+        }
         self.loose.clear();
+    }
+}
+/// Out of the ground, while he lifts it. `put`: where it was placed in the last frame; what GTA moves is a little further by now.
+fn rip(n: &Natives, c: &mut Carried, ped: i32, notes: &mut Vec<String>) {
+    let (k, copy) = match c.rip { Rip::Tearing(k) => (k, false), Rip::Copy(k) => (k, true), _ => return };
+    n.call(h::SET_ENTITY_NO_COLLISION_ENTITY, &[i(c.id), i(ped), 1]);
+    let kind = if copy { "a copy of it" } else { "it" };
+    if k == 0 {
+        n.call(h::SET_ENTITY_DYNAMIC, &[i(c.id), 1]);
+        n.call(h::ACTIVATE_PHYSICS, &[i(c.id)]);
+        c.near = n.all(World::Things).into_iter().collect();
+    } else if n.vector(h::GET_ENTITY_COORDS, &[i(c.id), 1]).z - c.put.z > 0.015 {
+        notes.push(format!("{} broke loose: {kind} moved after {k} jolts (model {:#x})", c.id, c.model));
+        c.loose(n);
+        return;
+    } else if let Some(part) = n.all(World::Things).into_iter().find(|o| !c.near.contains(o) && n.exists(*o) && n.call(h::GET_ENTITY_MODEL, &[i(*o)]) as u32 as u64 == c.model && n.vector(h::GET_ENTITY_COORDS, &[i(*o), 1]).distance(c.put) < 4.) {
+        // It broke off: that is what he holds, and the stump stays where it stood.
+        notes.push(format!("{} broke off as {part} after {k} jolts (model {:#x})", c.id, c.model));
+        n.place(c.id, c.home.position);
+        n.turn(c.id, c.home.rotation);
+        n.call(h::FREEZE_ENTITY_POSITION, &[i(c.id), 1]);
+        if c.ours { n.let_go(c.id) }
+        n.call(h::SET_ENTITY_AS_MISSION_ENTITY, &[i(part), 1, 0]);
+        (c.id, c.ours) = (part, true);
+        c.loose(n);
+        return;
+    }
+    if (k as usize) < JOLTS.len() {
+        c.rip = if copy { Rip::Copy(k + 1) } else { Rip::Tearing(k + 1) };
+        return;
+    }
+    // One that belongs to a mission is never exchanged.
+    let other = if copy || !c.ours { 0 } else { n.copy(c.model, c.put) };
+    if other != 0 {
+        n.turn(other, n.rotation(c.id));
+        n.delete_object(c.id);
+        n.call(h::SET_ENTITY_AS_MISSION_ENTITY, &[i(other), 1, 0]);
+        n.call(h::FREEZE_ENTITY_POSITION, &[i(other), 0]);
+        (c.id, c.rip) = (other, Rip::Copy(0));
+        return;
+    }
+    notes.push(format!("{} (model {:#x}) does not move, whatever is done to it", c.id, c.model));
+    c.loose(n);
+    c.rip = Rip::Never;
+}
+impl Carried {
+    /// In his hands it passes through everything.
+    fn loose(&mut self, n: &Natives) {
+        self.rip = Rip::Loose;
+        n.call(h::SET_ENTITY_COLLISION, &[i(self.id), 0, 1]);
+    }
+}
+/// Half its thickness when it lies on its broad side.
+fn flat(size: Vec3) -> (f32, Vec3) {
+    [(size.x, Vec3::X), (size.y, Vec3::Y), (size.z, Vec3::Z)].into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((size.z, Vec3::Z))
+}
+/// Nothing may hang in the air: down to the ground with it, at once.
+fn settle(n: &Natives, c: &Carried) {
+    let p = n.vector(h::GET_ENTITY_COORDS, &[i(c.id), 1]);
+    if let Some(z) = n.ground(p) { n.place(c.id, p.with_z(z + c.size.z - c.middle.z)); n.turn(c.id, Quat::IDENTITY) }
+}
+impl Drive {
+    /// One frame on. True: GTA has it now.
+    fn step(&mut self, n: &Natives, c: &Carried, found: Vec3, ped: i32, dt: f32) -> bool {
+        let e = i(c.id);
+        // Placed in the last frame, and given its speed: has it gone on by itself since?
+        let way = self.speed * self.dt;
+        self.moved = if way.length() > 0.03 && (found - self.at).dot(way) > way.length_squared() * 0.4 { self.moved + 1 } else { 0 };
+        if self.moved >= 2 {
+            n.call(h::SET_ENTITY_VELOCITY, &[e, f(self.speed.x), f(self.speed.y), f(self.speed.z)]);
+            return true;
+        }
+        self.dt = dt;
+        if self.speed == Vec3::ZERO && self.spin == Vec3::ZERO && self.moved == 0 && self.rests(n, c, ped) { return false }
+        self.speed.z -= GRAVITY * dt;
+        self.turned = (Quat::from_scaled_axis(self.spin * dt) * self.turned).normalize();
+        let (thick, side) = flat(c.size);
+        let middle = self.at + self.turned * c.middle;
+        let mut next = middle + self.speed * dt;
+        let ahead = self.speed.normalize_or(Vec3::NEG_Z);
+        if let Some((p, normal, id)) = n.met(middle, next + ahead * thick.max(0.1), c.id) && id != ped {
+            let normal = if normal.is_finite() && normal.length() > 0.5 { normal.normalize() } else { -ahead };
+            next = p + normal * thick.max(0.05);
+            let into = self.speed.dot(normal).min(0.);
+            self.speed = (self.speed - normal * into) * 0.6 - normal * into * 0.3;
+            self.spin *= 0.5;
+            // It comes to rest on its broad side.
+            if normal.z > 0.5 && self.speed.length() < 2.5 {
+                (self.speed, self.spin) = (Vec3::ZERO, Vec3::ZERO);
+                let up = self.turned * side;
+                self.turned = (Quat::from_rotation_arc(up, normal * if up.dot(normal) < 0. { -1. } else { 1. }) * self.turned).normalize();
+            }
+        }
+        self.at = next - self.turned * c.middle;
+        n.place(c.id, self.at);
+        n.turn(c.id, self.turned);
+        n.call(h::ACTIVATE_PHYSICS, &[e]);
+        n.call(h::SET_ENTITY_VELOCITY, &[e, f(self.speed.x), f(self.speed.y), f(self.speed.z)]);
+        false
+    }
+    /// Something is right below it.
+    fn rests(&self, n: &Natives, c: &Carried, ped: i32) -> bool {
+        let middle = self.at + self.turned * c.middle;
+        n.met(middle, middle - Vec3::Z * (flat(c.size).0 + 0.15), c.id).is_some_and(|(_, _, id)| id != ped)
     }
 }
 fn wound(n: &Natives, id: i32, by: i32, harm: f32) {
@@ -377,5 +556,51 @@ mod tests {
         assert!((s.rotation * Vec3::Y).angle_between(Quat::from_rotation_z(1.) * Vec3::Y) < 1e-3);
         let s = seat(Hold::Pole, Vec3::new(0.2, 3., 0.2), Quat::IDENTITY);
         assert!((s.rotation * Vec3::Y).distance(Vec3::Z) < 1e-3 && (s.position.z - 2.55).abs() < 1e-3);
+    }
+    /// A limp body: heavy hips, and four weights on soft joints below. `strength`: what a jolt really does to the hips.
+    fn hang(strength: f32, rate: f32) -> (f32, f32) {
+        const PARTS: [f32; 5] = [12., 25., 8., 10., 10.];
+        let start = Vec3::new(0., 0., 5.);
+        let mut at: Vec<Vec3> = (0..5).map(|k| start - Vec3::Z * k as f32 * 0.3).collect();
+        let mut v = vec![Vec3::ZERO; 5];
+        let (mut l, mut worst, mut swing, mut last) = (Leash::default(), 0f32, 0f32, start);
+        let frames = (10. * rate) as i32;
+        for k in 0..frames {
+            // Frames are never quite even.
+            let dt = if k % 3 == 0 { 1.2 } else { 0.9 } / rate;
+            let t = k as f32 / rate;
+            // He walks, and tosses them up 2 m and catches them.
+            let hand = start + Vec3::new(3. * t, 0., (t * 4.).sin().max(0.) * 2.);
+            let jolt = l.pull(at[0], hand, (hand - last) / dt, dt);
+            last = hand;
+            v[0] += jolt * strength;
+            for _ in 0..20 {
+                let h = dt / 20.;
+                for v in &mut v { v.z -= GRAVITY * h }
+                for k in 1..5 {
+                    let to = at[k] - at[k - 1];
+                    let dir = to.normalize_or(Vec3::NEG_Z);
+                    let pull = dir * ((to.length() - 0.3) * 9000. + (v[k] - v[k - 1]).dot(dir) * 250.);
+                    v[k] -= pull * h / PARTS[k];
+                    v[k - 1] += pull * h / PARTS[k - 1];
+                }
+                for (at, v) in at.iter_mut().zip(&v) { *at += *v * h }
+            }
+            if t > 2. {
+                worst = worst.max(at[0].distance(hand));
+                swing = swing.max((at[4] - at[0]).with_z(0.).length());
+            }
+        }
+        (worst, swing)
+    }
+    #[test]
+    fn a_limp_body_stays_in_his_hand_however_strong_a_jolt_is() {
+        for rate in [30., 60., 120.] {
+            for strength in [0.15, 0.4, 1., 2.5, 5.] {
+                let (worst, swing) = hang(strength, rate);
+                println!("{rate} frames/s, a jolt counts {strength}: at most {worst:.2} m off, limbs swing {swing:.2} m");
+                assert!(worst < 1.2 && swing > 0.02, "{rate} {strength}: {worst} {swing}");
+            }
+        }
     }
 }

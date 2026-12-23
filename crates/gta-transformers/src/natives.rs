@@ -102,13 +102,15 @@ impl Natives {
         [low.vec(), high.vec()]
     }
     /// The first thing on the line, the map or anything that stands, walks or drives: where, and what (0 for the map).
-    pub fn seen(&self, a: Vec3, b: Vec3, except: i32) -> Option<(Vec3, i32)> {
+    pub fn seen(&self, a: Vec3, b: Vec3, except: i32) -> Option<(Vec3, i32)> { self.met(a, b, except).map(|(p, _, e)| (p, e)) }
+    /// The same, with the direction its surface faces.
+    pub fn met(&self, a: Vec3, b: Vec3, except: i32) -> Option<(Vec3, Vec3, i32)> {
         // 1 map, 2 vehicles, 4 people, 8 people who fall, 16 objects.
         let test = self.call(h::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE, &[f(a.x), f(a.y), f(a.z), f(b.x), f(b.y), f(b.z), 31, i(except), 4]);
         let (mut hit, mut at, mut normal, mut entity) = (0i32, Vector::default(), Vector::default(), 0i32);
         let ready = self.call(h::GET_SHAPE_TEST_RESULT, &[i(test), ptr(&mut hit), ptr(&mut at), ptr(&mut normal), ptr(&mut entity)]);
         // The map has a number too, but is no entity.
-        (ready == 2 && hit & 0xff != 0 && at.vec().is_finite()).then(|| (at.vec(), if self.exists(entity) { entity } else { 0 }))
+        (ready == 2 && hit & 0xff != 0 && at.vec().is_finite()).then(|| (at.vec(), normal.vec(), if self.exists(entity) { entity } else { 0 }))
     }
     pub fn exists(&self, entity: i32) -> bool { entity != 0 && self.is(h::DOES_ENTITY_EXIST, &[i(entity)]) }
     /// A little further, as every frame. As a leap (the last argument) GTA would clear people and cars away from the new place
@@ -132,6 +134,19 @@ impl Natives {
     }
     pub fn visible(&self, entity: i32, on: bool) {
         self.call(h::SET_ENTITY_VISIBLE, &[i(entity), b(on), 0]);
+    }
+    /// A jolt that changes the speed of a thing, or of a person's hips, by `v` (m/s); the rest of a limp body only follows. With `rip` it also tears
+    /// loose what is fixed to the ground. (After ScriptHookVDotNet's notes: 1 is an impulse from within, 3 one from outside; 0 is the part every body has.)
+    pub fn jolt(&self, entity: i32, v: Vec3, rip: bool) {
+        self.call(h::APPLY_FORCE_TO_ENTITY, &[i(entity), if rip { 3 } else { 1 }, f(v.x), f(v.y), f(v.z), 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+    }
+    /// Another one of a model GTA has loaded, that can move. 0: not this time.
+    pub fn copy(&self, model: u64, p: Vec3) -> i32 {
+        self.call(h::REQUEST_MODEL, &[model]);
+        if !self.is(h::HAS_MODEL_LOADED, &[model]) { return 0 }
+        let o = self.call(h::CREATE_OBJECT_NO_OFFSET, &[model, f(p.x), f(p.y), f(p.z), 0, 0, 1, 0]);
+        self.call(h::SET_MODEL_AS_NO_LONGER_NEEDED, &[model]);
+        o
     }
     pub fn delete_object(&self, object: i32) {
         let mut o = object;
