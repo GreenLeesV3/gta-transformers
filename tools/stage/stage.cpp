@@ -22,6 +22,8 @@ typedef std::uint64_t UINT64_;
 #include "hashes.h"
 struct Thing { float at[3]; bool visible, solid, frozen; bool car = false; float speed[3] = { 0, 0, 0 }; float turn[4] = { 0, 0, 0, 1 }; int health = 200; };
 static std::set<int> copies;
+// How often an arrest still has to be shaken off, and whether the police were told to leave it.
+static int cuffs; static bool prevented;
 static int seat;
 static std::map<int, Thing> things{ { 7, { { 195.f, -934.f, 31.7f }, true, true, false } } };
 static void* game; static void* fiber; static void (*body)(); static KeyboardHandler keys;
@@ -64,6 +66,9 @@ EXPORT PUINT64 nativeCall() {
     case SET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) things.at(e).turn[k] = fl(k + 1); break;
     case GET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) *reinterpret_cast<float*>(args[k + 1]) = things.at(e).turn[k]; break;
     // Loose things (70 to 99) never move by themselves here, whatever is done to them: the worst case. People do.
+    case IS_PLAYER_BEING_ARRESTED: out[0] = args[1] && cuffs > 0; break;
+    case RESET_PLAYER_ARREST_STATE: if (cuffs) --cuffs; break;
+    case PREVENT_ARREST_STATE_THIS_FRAME: prevented = true; break;
     case SET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) things.at(e).speed[k] = fl(k + 1); break;
     case APPLY_FORCE_TO_ENTITY: if (e == 50) for (int k = 0; k < 3; ++k) things.at(e).speed[k] += fl(k + 2); break;
     case GET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) put(k, things.at(e).speed[k]); break;
@@ -154,6 +159,8 @@ extern "C" EXPORT int stage_fight(int what, int ahead) {
     if (what == 13) return things.count(ahead) && things.at(ahead).frozen && !things.at(ahead).solid;
     // How far off the farthest thing is that he could have thrown (cm).
     if (what == 15) { float d = 0; for (auto& [id, t] : things) if ((id == 70 || copies.count(id)) && !t.car) d = std::max(d, std::hypot(t.at[0] - p.at[0], t.at[1] - p.at[1])); return int(100 * d); }
+    if (what == 16) { cuffs = ahead; prevented = false; return 0; }
+    if (what == 17) return prevented && !cuffs;
     if (what == 14) { things.erase(ahead); return 0; }
     return what == 1 ? things.at(50).health : what == 2 ? bullets : p.health;
 }
@@ -285,6 +292,8 @@ int main(int argc, char** argv) {
             check(what, id == 70 ? off > 1500 : fastest > 2000 && !fight(13, id));
             fight(14, id); run(60);
         }
+        fight(16, 2); run(90);
+        check("the police try to arrest him and he stays the robot", fight(17, 0) && shown > 100);
         fight(3, 30); run(60);
         check("a bullet", fight(4, 0) > 5000 && shown > 100);
         fight(3, 900); run(200);

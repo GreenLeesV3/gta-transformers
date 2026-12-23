@@ -127,6 +127,9 @@ and the robot wears that vehicle's textures so both forms belong together.
 * **His shots** are the original's: they fly, scatter, trail and go off as there. Gun 3.3 shots a second, about 40 m/s, falling in an arc; plasma 1 shot a
   second, eight pellets, about 200 m/s **[measured]**. Where one goes off (`tf_take_blasts`), GTA gets an unseen, silent bullet (gun) or explosion (plasma,
   one for pellets close together) in the player's name, so wounds, wrecks and the police follow GTA's rules. Its strength is **guessed**.
+* **No arrests.** The hidden player stands still at the robot's feet, which the police take for giving up: two of three turns as the robot ended that way
+  **[measured: a game's log]**. GTA is told every frame not to arrest him (`PREVENT_ARREST_STATE_THIS_FRAME`); an attempt that starts all the same is reset, and only
+  one that holds on for 3 s, or a real "busted", ends the robot **[tested outside the game only]**.
 * **How they look.** `effects.rs` takes the library's draws that are not parts of him and hands them to GTA as textured triangles (`DRAW_TEXTURED_POLY`),
   at most 900 of up to 3,400; the ones that fill most of the picture stay. GTA only mixes by alpha, so what the original adds as light has its brightness in
   the alpha of its own copy of the texture (`tfx_<character>.ytd`). Marks on the ground are left out. `tf-effects` draws what GTA is given as pictures.

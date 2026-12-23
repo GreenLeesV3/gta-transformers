@@ -98,6 +98,10 @@ enum State {
 }
 struct Active {
     player: Player,
+    /// Since when the police have been arresting him, and when that was last shaken off.
+    cuffs: Option<[f64; 2]>,
+    /// How often they have tried.
+    arrests: u32,
     camera: Camera,
     frame: Frame,
     /// The time he is seen at, and the time he has been asked for up to: always a little ahead, so that a stop of the library is not seen.
@@ -186,6 +190,8 @@ const CAR_AWAY: f32 = 45.;
 const MOST_AHEAD: f64 = 0.4;
 /// GTA's name for the task TASK_STAND_STILL gives, and for "there is no such task".
 const STAND_STILL: u64 = 0xC572E06A;
+/// So long an arrest that cannot be shaken off is put up with (s).
+const CUFFED: f64 = 3.;
 const FINISHED: i32 = 7;
 
 impl<'a> Script<'a> {
@@ -212,7 +218,8 @@ impl<'a> Script<'a> {
         // IS_CUTSCENE_ACTIVE also says yes to one that is only loaded, near a mission's start.
         if n.is(h::IS_CUTSCENE_PLAYING, &[]) { return Some("a cutscene is playing") }
         if !n.is(h::IS_SCREEN_FADED_IN, &[]) { return Some("the screen is dark") }
-        if n.is(h::IS_PLAYER_BEING_ARRESTED, &[player, 1]) { return Some("the player is being arrested") }
+        // 1: from the raised hands on, 0: only once it is done. While he is a Transformer `resist` sees to the first.
+        if n.is(h::IS_PLAYER_BEING_ARRESTED, &[player, b(starting)]) { return Some("the player is being arrested") }
         if !n.is(h::IS_PLAYER_CONTROL_ON, &[player]) { return Some("the game has taken the controls") }
         if starting {
             if n.is(h::IS_PED_IN_ANY_VEHICLE, &[p, 1]) { return Some("get out of the vehicle first") }
@@ -222,6 +229,31 @@ impl<'a> Script<'a> {
         None
     }
 
+    /// The hidden player stands still at the robot's feet, which the police take for giving up. They may shoot at him, but nobody puts handcuffs on a robot.
+    /// False: they will not let go of him.
+    fn resist(&mut self, now: f64) -> bool {
+        let State::Active(a) = &mut self.state else { return true };
+        let n = &self.n;
+        n.call(h::PREVENT_ARREST_STATE_THIS_FRAME, &[]);
+        let player = n.call(h::PLAYER_ID, &[]) as u32 as u64;
+        if !n.is(h::IS_PLAYER_BEING_ARRESTED, &[player, 1]) { a.cuffs = None; return true }
+        let [since, last] = a.cuffs.unwrap_or([now, f64::MIN]);
+        if now - since > CUFFED { return false }
+        a.cuffs = Some([since, last]);
+        if now - last < 0.5 { return true }
+        a.cuffs = Some([since, now]);
+        n.call(h::RESET_PLAYER_ARREST_STATE, &[player]);
+        // His hands go down again. At the wheel this would throw him out of the car.
+        if a.wheel.is_none() && n.call(h::PLAYER_PED_ID, &[]) == a.player.ped { hold(n, a.player.ped, a.fight.on()) }
+        if last == f64::MIN {
+            a.arrests += 1;
+            if a.arrests <= 20 {
+                let text = format!("the police try to arrest him ({} stars, {}): shaken off", n.call(h::GET_PLAYER_WANTED_LEVEL, &[player]), if a.wheel.is_some() { "at the wheel" } else { "as the robot" });
+                self.log(&text);
+            }
+        }
+        true
+    }
     /// GTA itself decides where people stand and what they do.
     fn story(&self) -> bool {
         let n = &self.n;
@@ -401,7 +433,7 @@ impl<'a> Script<'a> {
         n.call(h::SET_POLICE_IGNORE_PLAYER, &[n.call(h::PLAYER_ID, &[]) as u32 as u64, b(!fight.on())]);
         camera.start(n);
         let at = frame.position;
-        self.state = State::Active(Box::new(Active { player, camera, form: frame.form, frame: Frame { time: self.last, ..frame },
+        self.state = State::Active(Box::new(Active { player, cuffs: None, arrests: 0, camera, form: frame.form, frame: Frame { time: self.last, ..frame },
             play: self.last, sim: self.last, ready: VecDeque::new(), waiting: 0, heard: self.last, seen: frame.form, car, wheel: None, pressed: 0, change: Change::No, changing: 0., held: true, usual: 0.02, stop: 0.08,
             shift: Vec3::ZERO, pace: 0.017, dead: 0., fight }));
         self.after = None;
@@ -414,7 +446,9 @@ impl<'a> Script<'a> {
     }
     fn play(&mut self, now: f64, raw: f32, keys: &dyn Keys) {
         let dt = raw.min(0.1);
+        let free = self.resist(now);
         if let Some(why) = self.obstacle(false) { return self.leave(&format!("Back to normal: {why}.")) }
+        if !free { return self.leave("Back to normal: the police do not let go of him.") }
         let ped = self.n.call(h::PLAYER_PED_ID, &[]);
         let State::Active(a) = &mut self.state else { return };
         if ped != a.player.ped { return self.leave("Back to normal: this is another character.") }

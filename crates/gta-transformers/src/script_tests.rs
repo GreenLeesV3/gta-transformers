@@ -29,6 +29,10 @@ struct Gta {
     things: BTreeMap<i32, Thing>,
     next: i32,
     yes: HashSet<u64>,
+    /// The police are arresting him: so often it has to be shaken off.
+    cuffs: u32,
+    /// Whether they were told not to, since the last frame.
+    prevented: bool,
     invalid: bool,
     scripted_camera: bool,
     cameras: i32,
@@ -68,6 +72,8 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
         things: [(PED, person(Vec3::new(10., 20., 31.)))].into(),
         next: 100,
         yes: [h::IS_SCREEN_FADED_IN, h::IS_PLAYER_CONTROL_ON, h::IS_USING_KEYBOARD_AND_MOUSE].into(),
+        cuffs: 0,
+        prevented: false,
         invalid: false,
         scripted_camera: false,
         cameras: 0,
@@ -210,6 +216,9 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::GET_SHAPE_TEST_RESULT => { unsafe { (a[2] as *mut Vector).write(Vector::default()); (a[1] as *mut i32).write(i32::from(g.ceiling)) } [2, 0, 0] }
             h::GET_WATER_HEIGHT => { if let Some(z) = g.water { unsafe { (a[3] as *mut f32).write(z) } } one(g.water.is_some()) }
             h::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME => { let t = unsafe { std::ffi::CStr::from_ptr(a[0] as _) }.to_str().unwrap().into(); g.said.push(t); [0; 3] }
+            h::IS_PLAYER_BEING_ARRESTED => one(g.yes.contains(&hash) || a[1] == 1 && g.cuffs > 0),
+            h::RESET_PLAYER_ARREST_STATE => { g.cuffs = g.cuffs.saturating_sub(1); [0; 3] }
+            h::PREVENT_ARREST_STATE_THIS_FRAME => { g.prevented = true; [0; 3] }
             _ => one(g.yes.contains(&hash)),
         }
     });
@@ -356,6 +365,51 @@ fn whatever_goes_wrong_he_comes_back() {
         p.run(2);
         p.whole();
     }
+}
+#[test]
+fn the_police_cannot_arrest_a_robot() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    p.g.borrow_mut().cuffs = 1;
+    p.tick(true);
+    assert!(p.s.off() && !p.g.borrow().prevented, "with his hands up he stays a person");
+    p.g.borrow_mut().cuffs = 0;
+    p.begin();
+    for tries in [1, 1, 4] {
+        {
+            let mut g = p.g.borrow_mut();
+            g.cuffs = tries;
+            // His hands go up.
+            g.told = false;
+        }
+        for _ in 0..110 {
+            p.g.borrow_mut().prevented = false;
+            p.tick(false);
+            assert!(p.s.active() && p.g.borrow().prevented);
+        }
+        let g = p.g.borrow();
+        assert!(g.cuffs == 0 && g.told && g.things[&PED].frozen && !g.things[&PED].visible);
+    }
+    // One that cannot be shaken off ends it, and he is not left standing there frozen.
+    p.g.borrow_mut().cuffs = 1000;
+    p.run(100);
+    assert!(p.s.active());
+    p.run(80);
+    assert!(p.s.off());
+    p.g.borrow_mut().cuffs = 0;
+    p.g.borrow_mut().prevented = false;
+    p.run(2);
+    p.whole();
+    assert!(!p.g.borrow().prevented, "a person can be arrested as ever");
+}
+#[test]
+fn the_police_at_the_car_do_not_throw_him_out() {
+    let (e, mut link) = engine();
+    let mut p = Play::driving(&mut link, e);
+    let seat = p.g.borrow().seat;
+    p.g.borrow_mut().cuffs = 3;
+    p.run(110);
+    assert!(p.s.active() && p.g.borrow().cuffs == 0 && seat.is_some() && p.g.borrow().seat == seat);
 }
 #[test]
 fn a_library_that_hangs_is_given_up() {

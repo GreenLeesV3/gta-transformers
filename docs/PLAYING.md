@@ -27,7 +27,7 @@ As a car he has GTA's driving, camera and keys. T or Y changes back, also in the
   dead, gone or about 80 m away.
 * The gun's shots are slow and drop a little, as in his own game. The plasma is a spread of eight: best up close.
 * The bar shows his health. Left alone for 8 seconds he repairs himself. When he is destroyed you are yourself again, unhurt; F9 brings him back.
-* He stops at cars or pushes them, and knocks people aside. The police notice.
+* He stops at cars or pushes them, and knocks people aside. The police notice; they shoot, but cannot arrest him.
 
 ## Picking up and throwing
 
