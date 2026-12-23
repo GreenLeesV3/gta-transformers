@@ -129,7 +129,7 @@ and the robot wears that vehicle's textures so both forms belong together.
   one for pellets close together) in the player's name, so wounds, wrecks and the police follow GTA's rules. Its strength is **guessed**.
 * **No arrests.** The hidden player stands still at the robot's feet, which the police take for giving up: two of three turns as the robot ended that way
   **[measured: a game's log]**. GTA is told every frame not to arrest him (`PREVENT_ARREST_STATE_THIS_FRAME`); an attempt that starts all the same is reset, and only
-  one that holds on for 3 s, or a real "busted", ends the robot **[tested outside the game only]**.
+  one that holds on for 3 s, or a real "busted", ends the robot. In the game two attempts were shaken off and he stayed **[measured: a game's log]**.
 * **How they look.** `effects.rs` takes the library's draws that are not parts of him and hands them to GTA as textured triangles (`DRAW_TEXTURED_POLY`),
   at most 900 of up to 3,400; the ones that fill most of the picture stay. GTA only mixes by alpha, so what the original adds as light has its brightness in
   the alpha of its own copy of the texture (`tfx_<character>.ytd`). Marks on the ground are left out. `tf-effects` draws what GTA is given as pictures.
@@ -153,7 +153,7 @@ and the robot wears that vehicle's textures so both forms belong together.
 * **Picking up.** `grab.rs` offers the library the nearest one within 3.2 m in front of him; the library decides when he takes, throws or drops it, and says where
   his hands are. Vehicles and things are placed in the hands every frame, without collision. A person is pulled by the hips only, with one jolt a frame, so that arms, legs and
   head swing freely; how much a jolt does is measured all the time. In a simulation the hips stay within 0.3 to 0.9 m of a hand that tosses them 2 m up, from 30 to 120
-  frames/s and whether a jolt counts 0.15 or 5 times as much as it says **[measured there, not yet in the game]**. While he has it, GTA is told that it is needed, and gets it back afterwards. Thrown: a low arc to the crosshair at 27 (vehicle), 30 (person) or
+  frames/s and whether a jolt counts 0.15 or 5 times as much as it says **[measured there]**; in the game a jolt counts 0.7 to 1.5, and they are at most 1.4 to 1.9 m off **[measured: a game's log]**. While he has it, GTA is told that it is needed, and gets it back afterwards. Thrown: a low arc to the crosshair at 27 (vehicle), 30 (person) or
   36 m/s (thing) **[guessed; the original's 30 to 75 are for its own world]**. A sudden loss of speed counts as the impact and does the harm **[guessed amounts]**.
 * **Torn from the ground.** Most things of the street are fixed until something breaks them, and stayed in the air when he let go of them **[seen in the game: a bin and a sign, 3 of 3]**.
   While he lifts one it gets upward jolts of 3 to 20 m/s, one a frame, until GTA is seen to move it; what breaks off as a new object is what he holds then, and the stump
@@ -165,6 +165,18 @@ and the robot wears that vehicle's textures so both forms belong together.
   In the car it is read from the car's body and engine, and from explosions beside it. His own explosions do not count.
 * **The end.** At no health he falls, and 3 s later the player is back with his own health and armour. The player himself never dies of it.
 * In the game, enemies do shoot at the unseen player; their bullets cost him 7.5 of his 1500 health each **[measured]**, so he is hard to beat.
+
+## His radio voice, and the empty seat
+
+* GTA has no script function that says what someone is about to say, and replacing the player's voice files would change him as a person too. So `voice.rs` cuts
+  the player's own remarks off (`STOP_CURRENT_PLAYING_AMBIENT_SPEECH`, in the frame they begin) and finds the occasions itself: a loss of speed, GTA's
+  counters for people and vehicles hit, stars, police cars near, air, roof, horn, radio. The limits and pauses are **guessed**.
+* When GTA wanted him to speak and an occasion is known, he answers it even if it was too soon after the last. If none is known he keeps silent and the log says so.
+* What the story says (conversations, telephone) is a different kind of speech, stays as it is, and is never talked over.
+* `radio.rs` plays one line at a time on a sound channel of its own (Windows' waveOut); what matters more cuts in with a fade of 40 ms. Without a sound
+  device the player keeps his voice.
+* The driver: the hidden player was seen again once he sat in the car **[seen in the game]**. He is hidden after he gets in, by the visible flag and by an alpha
+  of 0, and again whenever GTA shows him **[tested outside the game only]**.
 
 ## Risks
 

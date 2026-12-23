@@ -8,13 +8,15 @@ mod crowd;
 mod fight;
 mod grab;
 mod natives;
+mod radio;
 mod script;
 #[cfg(test)]
 mod script_tests;
+mod voice;
 
 #[cfg(feature = "asi")]
 mod plugin {
-    use crate::{config::Config, controls::Windows, natives, script::{Link, Model, Pictures, Script}};
+    use crate::{config::Config, controls::Windows, natives, radio::Radio, script::{Link, Model, Pictures, Script}, voice::{self, Voice}};
     use std::cell::UnsafeCell;
     use std::fs;
     use std::io::Write;
@@ -124,7 +126,19 @@ mod plugin {
             volume: if config.sound { config.volume } else { 0. },
             jump: config.jump,
         })));
+        // Lines of his own are welcome, not needed.
+        let folder = home.join("voice").join(&config.character);
+        let voice = if !config.voice || config.voice_volume <= 0. { None } else {
+            match fs::read_to_string(folder.join("manifest.json")) {
+                Err(_) => { log("no voice pack: the player's own voice stays"); None }
+                Ok(m) => match voice::lines(&folder, &m) {
+                    Ok(lines) => { log(&format!("{} lines for his radio voice", lines.len())); Some(Voice::new(lines, Box::new(Radio::new(config.voice_volume)))) }
+                    Err(why) => { log(&format!("the voice pack cannot be used: {why}")); None }
+                },
+            }
+        };
         let mut script = Script::new(n, config, models, Pictures::new(&dictionary[0], &pictures), link, log);
+        script.voice = voice;
         let start = Instant::now();
         PRESSED.store(false, Relaxed);
         let mut failures = 0;

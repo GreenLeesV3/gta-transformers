@@ -13,6 +13,8 @@ $Paths = [ordered]@{
     sdk        = "$project/vendor/ScriptHookV_SDK"
     # Made by scripts/Export-World.ps1. The mod reads it while you play.
     map        = "$project/data/world-map"
+    # Optional, yours: a zip or a folder with lines for his radio voice (docs/VOICE.md).
+    voice      = "$project/data/voice"
 }
 if (Test-Path -LiteralPath "$project/local.json") {
     $own = Get-Content -LiteralPath "$project/local.json" -Raw | ConvertFrom-Json

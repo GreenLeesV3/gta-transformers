@@ -5,6 +5,8 @@
 * He picks up people, vehicles and loose things, carries them over his head and throws them; posts can be swung.
   What is fixed to the ground breaks loose, and people hang limp from his hand.
 * The police can no longer arrest him, which used to end the robot.
+* A radio voice: with your own voice pack he answers crashes, the police, the radio and more instead of the player (docs/VOICE.md).
+* Nobody is seen at the wheel any more.
 * Fixed: firing while he moved, jumped or stood among rocks could leave him rolling on the spot, or "in the air" on the ground, for seconds.
 
 ## 0.1.0 - 23 December 2026

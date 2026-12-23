@@ -90,6 +90,13 @@ impl Car {
         // This turns the wheels too, but takes away the rise or fall of a car in the air.
         if stands { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
         n.visible(self.id, true);
+        Self::hide_driver(n, ped);
+    }
+    /// Nobody sits in him. GTA shows a hidden player again once he is in a car **[seen in the game]**, so this is said again whenever it has.
+    /// Both ways of hiding him: which one GTA heeds for a driver is not known.
+    pub fn hide_driver(n: &Natives, ped: i32) {
+        n.visible(ped, false);
+        n.call(h::SET_ENTITY_ALPHA, &[i(ped), 0, 0]);
     }
     pub fn has(&self, n: &Natives, ped: i32) -> bool { n.exists(self.id) && n.is(h::IS_PED_IN_VEHICLE, &[i(ped), i(self.id), 0]) }
     /// Where it is now, for the library's car to follow.

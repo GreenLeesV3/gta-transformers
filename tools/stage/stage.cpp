@@ -61,11 +61,15 @@ EXPORT PUINT64 nativeCall() {
     case CLEAR_PED_TASKS_IMMEDIATELY: told = false; seat = 0; break;
     case CREATE_VEHICLE: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false, true }; out[0] = next; break;
     case DELETE_VEHICLE: things.erase(*reinterpret_cast<int*>(args[0])); break;
-    case SET_PED_INTO_VEHICLE: seat = static_cast<int>(args[1]); break;
+    case SET_PED_INTO_VEHICLE: seat = static_cast<int>(args[1]); things.at(7).visible = true; break;
     case IS_PED_IN_VEHICLE: out[0] = seat && seat == static_cast<int>(args[1]); break;
     case SET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) things.at(e).turn[k] = fl(k + 1); break;
     case GET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) *reinterpret_cast<float*>(args[k + 1]) = things.at(e).turn[k]; break;
     // Loose things (70 to 99) never move by themselves here, whatever is done to them: the worst case. People do.
+    case GET_PLAYER_RADIO_STATION_INDEX: out[0] = 255; break;
+    case GET_TIME_SINCE_PLAYER_HIT_PED: case GET_TIME_SINCE_PLAYER_HIT_VEHICLE: out[0] = ~0ull; break;
+    case IS_PED_HUMAN: out[0] = 1; break;
+    // As in GTA: whoever gets in is seen.
     case IS_PLAYER_BEING_ARRESTED: out[0] = args[1] && cuffs > 0; break;
     case RESET_PLAYER_ARREST_STATE: if (cuffs) --cuffs; break;
     case PREVENT_ARREST_STATE_THIS_FRAME: prevented = true; break;
@@ -128,9 +132,9 @@ extern "C" EXPORT void stage_frame() {
     }
     SwitchToFiber(fiber);
 }
-/// 0: no car. 1: it waits unseen. 2: he drives it.
+/// 0: no car. 1: it waits unseen. 2: he drives it, and nobody is seen at the wheel.
 extern "C" EXPORT int stage_car() {
-    for (auto& [id, t] : things) if (t.car && id > 100) return seat == id && t.visible && !t.frozen && t.solid ? 2 : !t.visible && t.frozen && !t.solid && !seat ? 1 : 3;
+    for (auto& [id, t] : things) if (t.car && id > 100) return seat == id && t.visible && !t.frozen && t.solid && !things.at(7).visible ? 2 : !t.visible && t.frozen && !t.solid && !seat ? 1 : 3;
     return 0;
 }
 extern "C" EXPORT void stage_key(DWORD k) { keys(k, 0, 0, 0, 0, 0, 0); keys(k, 0, 0, 0, 0, 1, 1); }

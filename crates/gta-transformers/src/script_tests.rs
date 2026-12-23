@@ -5,7 +5,7 @@ use crate::natives::{Natives, Vector, f, hash as h};
 use crate::script::{Link, Model, Pictures, Script};
 use glam::{Quat, Vec3};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use tf_host::engine::{Carried, Event, Form, Frame, Job};
@@ -31,6 +31,13 @@ struct Gta {
     yes: HashSet<u64>,
     /// The police are arresting him: so often it has to be shaken off.
     cuffs: u32,
+    /// What GTA answers when it is asked for a number; and the models that are not the usual ones.
+    numbers: HashMap<u64, i32>,
+    models: HashMap<i32, u64>,
+    /// The player's own voice: his screams are off, how often he was cut short, and whether he is made of air.
+    no_pain: bool,
+    hushed: u32,
+    clear: bool,
     /// Whether they were told not to, since the last frame.
     prevented: bool,
     invalid: bool,
@@ -73,6 +80,11 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
         next: 100,
         yes: [h::IS_SCREEN_FADED_IN, h::IS_PLAYER_CONTROL_ON, h::IS_USING_KEYBOARD_AND_MOUSE].into(),
         cuffs: 0,
+        numbers: [(h::GET_PLAYER_RADIO_STATION_INDEX, 255), (h::GET_TIME_SINCE_PLAYER_HIT_PED, -1), (h::GET_TIME_SINCE_PLAYER_HIT_VEHICLE, -1)].into(),
+        models: HashMap::new(),
+        no_pain: false,
+        hushed: 0,
+        clear: false,
         prevented: false,
         invalid: false,
         scripted_camera: false,
@@ -179,6 +191,12 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             }
             h::IS_ENTITY_VISIBLE => one(g.things[&e].visible),
             h::DOES_ENTITY_HAVE_PHYSICS => one(true),
+            h::GET_ENTITY_MODEL if g.models.contains_key(&e) => [g.models[&e], 0, 0],
+            h::IS_PED_HUMAN => one(!g.models.contains_key(&e)),
+            h::SET_ENTITY_ALPHA => { assert!(e == PED && a[1] == 0); g.clear = true; [0; 3] }
+            h::RESET_ENTITY_ALPHA => { g.clear = false; [0; 3] }
+            h::DISABLE_PED_PAIN_AUDIO => { g.no_pain = a[1] != 0; [0; 3] }
+            h::STOP_CURRENT_PLAYING_AMBIENT_SPEECH => { g.yes.remove(&h::IS_AMBIENT_SPEECH_PLAYING); g.hushed += 1; [0; 3] }
             h::GET_ENTITY_MODEL => [if g.posts.contains(&e) { 77 } else { 5 }, 0, 0],
             h::SET_ENTITY_AS_MISSION_ENTITY => { g.kept.insert(e); [0; 3] }
             h::IS_ENTITY_A_MISSION_ENTITY => one(g.kept.contains(&e)),
@@ -219,6 +237,7 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::IS_PLAYER_BEING_ARRESTED => one(g.yes.contains(&hash) || a[1] == 1 && g.cuffs > 0),
             h::RESET_PLAYER_ARREST_STATE => { g.cuffs = g.cuffs.saturating_sub(1); [0; 3] }
             h::PREVENT_ARREST_STATE_THIS_FRAME => { g.prevented = true; [0; 3] }
+            _ if g.numbers.contains_key(&hash) => [g.numbers[&hash] as u32 as u64, 0, 0],
             _ => one(g.yes.contains(&hash)),
         }
     });
@@ -301,7 +320,7 @@ impl<'a> Play<'a> {
         let g = self.g.borrow();
         assert_eq!(g.things.keys().filter(|k| **k > 100).count(), 0, "objects left behind");
         for t in g.things.values() { assert!(t.visible && t.solid && !t.frozen && t.hurt && t.ragdoll, "{t:?}") }
-        assert!(!g.scripted_camera && g.cameras == 0 && !g.told);
+        assert!(!g.scripted_camera && g.cameras == 0 && !g.told && !g.no_pain && !g.clear);
         assert_eq!((g.things[&g.ped.min(PED)].health, g.most), (200, 200), "the player's own health");
     }
 }
@@ -904,4 +923,143 @@ fn what_he_holds_is_given_back_however_it_ends() {
             p.whole();
         }
     }
+}
+/// A loudspeaker that only writes down.
+struct Heard(Rc<RefCell<Vec<String>>>, bool);
+impl crate::radio::Speaker for Heard {
+    fn play(&mut self, file: &std::path::Path) { self.0.borrow_mut().push(file.file_stem().unwrap().to_string_lossy().into()) }
+    fn stop(&mut self) { self.0.borrow_mut().push("stop".into()) }
+    fn works(&self) -> bool { self.1 }
+}
+const TOLD: [&str; 22] = ["vehicle_on_fire", "vehicle_flipped", "arrested", "crash_generic_interrupt", "crash_car", "crash_generic", "car_hit_ped", "get_wanted_level", "vehicle_collide_dog", "vehicle_collide_bird_generic",
+    "vehicle_collide_offroad_animal_generic", "vehicle_jump", "near_miss_vehicle", "police_pursuit_false_alarm", "start_car_panic", "chased_by_police", "spot_police", "generic_out_of_my_way", "hurry_up", "turn_radio_on", "turn_radio_off", "driven_fast"];
+fn pack() -> Vec<crate::voice::Line> {
+    let mut all = vec![];
+    for event in TOLD { for (mood, k) in [("normal", 1), ("normal", 2), ("normal", 3), ("angry", 4), ("angry", 5), ("drunk", 6)] {
+        all.push(serde_json::json!({ "event": event, "mood": mood, "path": format!("audio/{event}_{k}.wav"), "duration_ms": 1500 }));
+    } }
+    all.push(serde_json::json!({ "event": "crash_car", "mood": "normal", "path": "../../elsewhere.wav", "duration_ms": 1500 }));
+    all.push(serde_json::json!({ "event": "crash_car", "mood": "normal", "path": "C:/elsewhere.wav", "duration_ms": 1500 }));
+    let lines = crate::voice::lines(std::path::Path::new("pack"), &serde_json::Value::from(all).to_string()).unwrap();
+    // Neither a passenger's nor a drunk's, nor anything outside the pack.
+    assert_eq!(lines.len(), 21 * 5);
+    lines
+}
+impl Play<'_> {
+    fn speaks(&mut self, works: bool) -> Rc<RefCell<Vec<String>>> {
+        let said = Rc::new(RefCell::new(vec![]));
+        self.s.voice = Some(crate::voice::Voice::new(pack(), Box::new(Heard(said.clone(), works))));
+        said
+    }
+    fn drive(&mut self, ticks: usize) { for _ in 0..ticks { self.e.answer(); self.now += 0.02; self.s.tick(self.now, &NoKeys, false); self.roll() } }
+}
+#[test]
+fn he_speaks_through_the_radio_when_something_happens() {
+    type Do = fn(&mut Play, i32);
+    let all: [(&str, Do); 15] = [
+        ("crash_car", |p, car| p.g.borrow_mut().things.get_mut(&car).unwrap().speed = Vec3::ZERO),
+        ("crash_generic", |p, car| { let mut g = p.g.borrow_mut(); g.things.get_mut(&car).unwrap().speed *= 0.6; g.numbers.insert(h::GET_TIME_SINCE_PLAYER_HIT_VEHICLE, 20); }),
+        ("car_hit_ped", |p, car| { let mut g = p.g.borrow_mut(); let at = g.things[&car].at; g.things.insert(20, person(at + Vec3::X * 2.)); g.numbers.insert(h::GET_TIME_SINCE_PLAYER_HIT_PED, 250); }),
+        ("vehicle_collide_dog", |p, car| { let mut g = p.g.borrow_mut(); let at = g.things[&car].at; g.things.insert(20, person(at + Vec3::X * 2.)); g.models.insert(20, crate::natives::joaat("a_c_husky")); g.numbers.insert(h::GET_TIME_SINCE_PLAYER_HIT_PED, 250); }),
+        ("vehicle_collide_offroad_animal_generic", |p, car| { let mut g = p.g.borrow_mut(); let at = g.things[&car].at; g.things.insert(20, person(at + Vec3::X * 2.)); g.models.insert(20, crate::natives::joaat("a_c_boar")); g.yes.insert(h::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY); }),
+        ("vehicle_jump", |p, _| { p.g.borrow_mut().yes.insert(h::IS_ENTITY_IN_AIR); }),
+        ("vehicle_flipped", |p, _| { p.g.borrow_mut().yes.insert(h::IS_ENTITY_UPSIDEDOWN); }),
+        ("vehicle_on_fire", |p, _| { p.g.borrow_mut().yes.insert(h::IS_ENTITY_ON_FIRE); }),
+        ("get_wanted_level", |p, _| { p.g.borrow_mut().numbers.insert(h::GET_PLAYER_WANTED_LEVEL, 2); }),
+        ("arrested", |p, _| p.g.borrow_mut().cuffs = 1),
+        ("turn_radio_on", |p, _| { p.g.borrow_mut().numbers.insert(h::GET_PLAYER_RADIO_STATION_INDEX, 3); }),
+        ("near_miss_vehicle", |p, car| { let mut g = p.g.borrow_mut(); let t = g.things[&car].clone(); let v = t.speed; g.things.insert(60, Thing { car: true, speed: -v, at: t.at + v.normalize() * 8. + Vec3::new(-v.y, v.x, 0.).normalize() * 2.2, ..person(Vec3::ZERO) }); }),
+        ("generic_out_of_my_way", |p, car| { let mut g = p.g.borrow_mut(); let t = g.things[&car].clone(); g.things.insert(20, person(t.at + t.speed.normalize() * 12.)); g.yes.insert(h::IS_PLAYER_PRESSING_HORN); }),
+        ("hurry_up", |p, car| { let mut g = p.g.borrow_mut(); let t = g.things[&car].clone(); g.things.insert(60, Thing { car: true, ..person(t.at + t.speed.normalize() * 12.) }); g.yes.insert(h::IS_PLAYER_PRESSING_HORN); }),
+        ("spot_police", |p, car| { let mut g = p.g.borrow_mut(); let at = g.things[&car].at; g.things.insert(20, person(at + Vec3::X * 25.)); g.yes.insert(h::IS_PED_IN_ANY_VEHICLE); g.yes.insert(h::IS_PED_IN_ANY_POLICE_VEHICLE); }),
+    ];
+    for (what, happens) in all {
+        println!("== {what}");
+        let (e, mut link) = engine();
+        let mut p = Play::new(&mut link, e);
+        let said = p.speaks(true);
+        p.e.speed = 20.;
+        p.begin();
+        p.press(60);
+        let car = p.g.borrow().seat.expect("he drives");
+        assert!(!p.g.borrow().things[&PED].visible && p.g.borrow().clear && p.g.borrow().no_pain, "nobody at the wheel");
+        p.drive(260);
+        assert!(said.borrow().is_empty(), "nothing has happened: {:?}", said.borrow());
+        happens(&mut p, car);
+        p.drive(60);
+        let is: Vec<String> = said.borrow().clone();
+        assert!(is.len() == 1 && is[0].starts_with(what) && !is[0].ends_with(['4', '5']), "{is:?}");
+        p.tick(true);
+        p.g.borrow_mut().things.retain(|k, _| *k != 20 && *k != 60);
+        p.whole();
+    }
+}
+#[test]
+fn his_lines_replace_the_players_and_never_talk_over_others() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    let said = p.speaks(true);
+    p.e.speed = 20.;
+    p.begin();
+    p.press(60);
+    p.drive(40);
+    let car = p.g.borrow().seat.unwrap();
+    let crash = |p: &mut Play, to: f32| { { let mut g = p.g.borrow_mut(); let t = g.things.get_mut(&car).unwrap(); t.speed = t.speed.normalize_or(Vec3::Y) * to; } p.drive(12) };
+    // GTA lets the player speak: he is silenced, and as nothing is known nothing is said.
+    p.g.borrow_mut().yes.insert(h::IS_AMBIENT_SPEECH_PLAYING);
+    p.drive(3);
+    assert!(p.g.borrow().hushed == 1 && said.borrow().is_empty());
+    crash(&mut p, 1.);
+    assert_eq!(said.borrow().len(), 1);
+    // The next knocks come too soon to be worth a word, unless GTA itself finds one is.
+    p.drive(80);
+    crash(&mut p, 9.);
+    assert_eq!(said.borrow().len(), 1);
+    p.g.borrow_mut().yes.insert(h::IS_AMBIENT_SPEECH_PLAYING);
+    p.drive(3);
+    assert_eq!(said.borrow().len(), 2);
+    // On his roof: that matters more, and cuts in.
+    p.g.borrow_mut().yes.insert(h::IS_ENTITY_UPSIDEDOWN);
+    p.drive(30);
+    assert!(said.borrow().len() == 3 && said.borrow()[2].starts_with("vehicle_flipped"));
+    // The pause menu cuts him off.
+    p.g.borrow_mut().yes.insert(h::IS_PAUSE_MENU_ACTIVE);
+    p.drive(5);
+    assert_eq!(said.borrow().iter().filter(|s| *s == "stop").count(), 1);
+    p.g.borrow_mut().yes.remove(&h::IS_PAUSE_MENU_ACTIVE);
+    // While the story speaks he does not.
+    p.g.borrow_mut().yes.insert(h::IS_SCRIPTED_CONVERSATION_ONGOING);
+    p.drive(600);
+    let before = said.borrow().len();
+    crash(&mut p, 1.);
+    crash(&mut p, 20.);
+    assert_eq!(said.borrow().len(), before);
+    p.g.borrow_mut().yes.remove(&h::IS_SCRIPTED_CONVERSATION_ONGOING);
+    // No line comes twice in a row.
+    for k in 0..12 { p.drive(320); crash(&mut p, if k % 2 == 0 { 1. } else { 20. }); }
+    let crashes: Vec<String> = said.borrow().iter().filter(|s| s.starts_with("crash_car")).cloned().collect();
+    assert!(crashes.len() > 8 && crashes.windows(2).all(|w| w[0] != w[1]), "{crashes:?}");
+    // GTA shows the driver again: not for long.
+    p.g.borrow_mut().things.get_mut(&PED).unwrap().visible = true;
+    p.drive(2);
+    assert!(!p.g.borrow().things[&PED].visible);
+    // As the robot he is solid stuff again, though unseen, and as himself seen.
+    p.press(100);
+    assert!(p.g.borrow().seat.is_none() && !p.g.borrow().clear && p.g.borrow().no_pain);
+    p.tick(true);
+    p.whole();
+}
+#[test]
+fn without_sound_the_player_keeps_his_own_voice() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    let said = p.speaks(false);
+    p.e.speed = 20.;
+    p.begin();
+    p.press(60);
+    p.g.borrow_mut().yes.insert(h::IS_AMBIENT_SPEECH_PLAYING);
+    p.drive(30);
+    assert!(p.g.borrow().hushed == 0 && !p.g.borrow().no_pain && said.borrow().is_empty());
+    p.tick(true);
+    p.whole();
 }

@@ -16,6 +16,9 @@ pub struct Config {
     /// The original's sounds, and how loud, 0 to 1.
     pub sound: bool,
     pub volume: f32,
+    /// He speaks through the radio, with the user's voice pack, instead of the player; and how loud, 0 to 1.
+    pub voice: bool,
+    pub voice_volume: f32,
     pub mouse: f32,
     pub stick: f32,
     pub invert: bool,
@@ -26,7 +29,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { character: "BumbleBee".into(), toggle: 0x78, car: "phoenix".into(), paint: [255, 170, 8], stripes: [12, 12, 12], ahead: 0., map: String::new(), fight: true, sound: true, volume: 0.5, mouse: 1., stick: 1., invert: false, jump: 1.25, timing: true }
+        Self { character: "BumbleBee".into(), toggle: 0x78, car: "phoenix".into(), paint: [255, 170, 8], stripes: [12, 12, 12], ahead: 0., map: String::new(), fight: true, sound: true, volume: 0.5, voice: true, voice_volume: 0.7, mouse: 1., stick: 1., invert: false, jump: 1.25, timing: true }
     }
 }
 impl Config {
@@ -54,6 +57,8 @@ impl Config {
                 // Once GTA's weapons for his; he has his own now.
                 "shot" | "blast" => Some(()),
                 "volume" => value.parse::<f32>().ok().filter(|v| (0. ..=1.).contains(v)).map(|v| c.volume = v),
+                "voice" => yes().map(|v| c.voice = v),
+                "voice_volume" => value.parse::<f32>().ok().filter(|v| (0. ..=1.).contains(v)).map(|v| c.voice_volume = v),
                 "sound" => yes().map(|v| c.sound = v),
                 "mouse" => number().map(|v| c.mouse = v),
                 "stick" => number().map(|v| c.stick = v),

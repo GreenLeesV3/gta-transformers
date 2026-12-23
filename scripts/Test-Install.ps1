@@ -12,13 +12,23 @@ function Fresh {
     # A hard link would do for the version, but a copy can never touch the real one.
     Copy-Item "$Game/GTA5_Enhanced.exe" $root
 }
+$pack = Join-Path $project 'target/pretend-voice'
 $bad = 0
 function Check($what, $good) { if (-not $good) { $script:bad++ }; "$(if ($good) { 'ok  ' } else { 'FAIL' }) $what" }
 try {
     Fresh
+    # A voice pack: one line, and two things that have no business in it.
+    New-Item -ItemType Directory -Force $pack, "$pack/audio" | Out-Null
+    Set-Content "$pack/manifest.json" '[]'; Set-Content "$pack/audio/a b_01.wav" 'x'; Set-Content "$pack/audio/run.exe" 'x'
+    Compress-Archive "$pack/*" "$pack.zip" -Force
     $before = Look
-    & $install -GtaRoot $root | Out-Null
-    Check 'everything is there' ((Get-ChildItem $root -Recurse -File).Count -eq 14)
+    & $install -GtaRoot $root -Voice "$pack.zip" | Out-Null
+    $voice = @(Get-ChildItem "$root/GtaTransformers/voice" -Recurse -File)
+    Check 'everything is there' ((Get-ChildItem $root -Recurse -File).Count - $voice.Count -eq 14)
+    Check 'the voice pack is there, and nothing else of it' (($voice.Name | Sort-Object) -join ',' -eq 'a b_01.wav,manifest.json,source.txt')
+    Set-Content "$pack/manifest.json" '[ ]'
+    & $install -GtaRoot $root -Voice $pack | Out-Null
+    Check 'another pack, from a folder, takes its place' ((Get-Content "$root/GtaTransformers/voice/BumbleBee/manifest.json") -eq '[ ]')
     Check 'the map is filled in' ((Get-Content "$root/GtaTransformers/config.ini" -Raw) -match '(?m)^map = \w:/')
     Set-Content "$root/GtaTransformers/log.txt" 'x'; Set-Content "$root/ScriptHookV.log" 'x'
     New-Item -ItemType Directory "$root/GtaTransformers/cache" | Out-Null; Set-Content "$root/GtaTransformers/cache/a" 'x'
@@ -47,5 +57,5 @@ try {
     & $install -GtaRoot $root -Uninstall | Out-Null
     $list = Get-Content "$root/newmods/common/data/dlclist.xml" -Raw
     Check 'their files and lines stay' (((Look) -replace 'dlclist.xml \w+', '') -eq $before -and $list.Contains('/other/') -and $list.Contains('/third/') -and -not $list.Contains('/tfparts/'))
-} finally { if (Test-Path $root) { Remove-Item $root -Recurse -Force } }
+} finally { foreach ($p in $root, $pack, "$pack.zip") { if (Test-Path $p) { Remove-Item $p -Recurse -Force } } }
 if ($bad) { throw "$bad checks failed." }

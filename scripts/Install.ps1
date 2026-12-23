@@ -2,7 +2,7 @@
 # Only adds files beside the game: no file of the game itself is changed.
 param(
     # Left out: from Paths.ps1.
-    [string]$GtaRoot, [string]$Map, [string]$ScriptHook, [string]$RageOpenV,
+    [string]$GtaRoot, [string]$Map, [string]$ScriptHook, [string]$RageOpenV, [string]$Voice,
     [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +11,7 @@ if (-not $GtaRoot) { $GtaRoot = $Paths.gta }
 if (-not $Map) { $Map = $Paths.map }
 if (-not $ScriptHook) { $ScriptHook = $Paths.scriptHook }
 if (-not $RageOpenV) { $RageOpenV = $Paths.rageOpenV }
+if (-not $Voice) { $Voice = $Paths.voice }
 $exe = Join-Path $GtaRoot 'GTA5_Enhanced.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "$GtaRoot is not GTA V Enhanced." }
 if (Get-Process -Name GTA5_Enhanced, GTA5_Enhanced_BE -ErrorAction SilentlyContinue) { throw 'Close GTA V first.' }
@@ -40,8 +41,10 @@ if ($Uninstall) {
     }
     # Our own folder holds only what we put or wrote there.
     foreach ($name in 'log.txt', 'fault.log', 'installed.json') { Remove-Item -LiteralPath (Join-Path $GtaRoot "GtaTransformers/$name") -Force -ErrorAction Ignore }
-    $cache = Join-Path $GtaRoot 'GtaTransformers/cache'
-    if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
+    foreach ($name in 'cache', 'voice') {
+        $path = Join-Path $GtaRoot "GtaTransformers/$name"
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
     foreach ($log in 'RageOpenV.log', 'ScriptHookV.log', 'asiloader.log') {
         $loader = @{ 'RageOpenV.log' = 'RageOpenV.asi'; 'ScriptHookV.log' = 'ScriptHookV.dll'; 'asiloader.log' = 'dinput8.dll' }[$log]
         if ($ours.Contains($loader)) { Remove-Item -LiteralPath (Join-Path $GtaRoot $log) -Force -ErrorAction Ignore }
@@ -115,5 +118,6 @@ foreach ($set in $loaders, $own) {
         Copy-Item -LiteralPath $set[$name] -Destination $to -Force
     }
 }
+if (Test-Path -LiteralPath $Voice) { & "$PSScriptRoot/Voice-Pack.ps1" -From $Voice -To (Join-Path $GtaRoot 'GtaTransformers') }
 "Installed for GTA V Enhanced $version."
 'Start Story Mode with BattlEye off, stand outdoors and press F9. To remove everything: scripts/Install.ps1 -Uninstall'

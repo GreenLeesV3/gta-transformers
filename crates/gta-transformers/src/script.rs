@@ -6,6 +6,7 @@ use crate::car::Car;
 use crate::config::Config;
 use crate::controls::{self, Keys};
 use crate::fight::Fight;
+use crate::voice::Voice;
 use crate::natives::{Natives, b, f, hash as h, i, joaat};
 use glam::Vec3;
 use std::collections::VecDeque;
@@ -102,6 +103,8 @@ struct Active {
     cuffs: Option<[f64; 2]>,
     /// How often they have tried.
     arrests: u32,
+    /// How often GTA has shown the driver.
+    shows: u32,
     camera: Camera,
     frame: Frame,
     /// The time he is seen at, and the time he has been asked for up to: always a little ahead, so that a stop of the library is not seen.
@@ -178,6 +181,9 @@ pub struct Script<'a> {
     hitches: u32,
     /// And how many of the fight's lines: his side, and the hits on him.
     blows: [u32; 2],
+    /// His radio voice, when there is a pack for it; and how many of its lines this session has written to the log.
+    pub voice: Option<Voice>,
+    spoken: u32,
     loaded: bool,
 }
 const CREATE_PER_FRAME: usize = 16;
@@ -199,7 +205,7 @@ impl<'a> Script<'a> {
         let props = models.into_iter().map(|m| Props { hash: joaat(&m.name), count: m.count, objects: vec![], shown: 0 }).collect();
         // Left over when GTA restarted the script (another story was loaded).
         link.end_session();
-        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], loaded: false }
+        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], voice: None, spoken: 0, loaded: false }
     }
     pub fn active(&self) -> bool { matches!(self.state, State::Active(_)) }
     #[cfg(test)]
@@ -246,6 +252,7 @@ impl<'a> Script<'a> {
         // His hands go down again. At the wheel this would throw him out of the car.
         if a.wheel.is_none() && n.call(h::PLAYER_PED_ID, &[]) == a.player.ped { hold(n, a.player.ped, a.fight.on()) }
         if last == f64::MIN {
+            if let Some(v) = &mut self.voice { v.arrest(n, now) }
             a.arrests += 1;
             if a.arrests <= 20 {
                 let text = format!("the police try to arrest him ({} stars, {}): shaken off", n.call(h::GET_PLAYER_WANTED_LEVEL, &[player]), if a.wheel.is_some() { "at the wheel" } else { "as the robot" });
@@ -433,11 +440,12 @@ impl<'a> Script<'a> {
         n.call(h::SET_POLICE_IGNORE_PLAYER, &[n.call(h::PLAYER_ID, &[]) as u32 as u64, b(!fight.on())]);
         camera.start(n);
         let at = frame.position;
-        self.state = State::Active(Box::new(Active { player, cuffs: None, arrests: 0, camera, form: frame.form, frame: Frame { time: self.last, ..frame },
+        self.state = State::Active(Box::new(Active { player, cuffs: None, arrests: 0, shows: 0, camera, form: frame.form, frame: Frame { time: self.last, ..frame },
             play: self.last, sim: self.last, ready: VecDeque::new(), waiting: 0, heard: self.last, seen: frame.form, car, wheel: None, pressed: 0, change: Change::No, changing: 0., held: true, usual: 0.02, stop: 0.08,
             shift: Vec3::ZERO, pace: 0.017, dead: 0., fight }));
+        if let Some(v) = &mut self.voice { v.begin(&self.n, ped, self.last) }
         self.after = None;
-        (self.hitches, self.blows) = (0, [0; 2]);
+        (self.hitches, self.blows, self.spoken) = (0, [0; 2], 0);
         self.loaded = false;
         self.timing = Timing { since: self.last, steps: [at, Vec3::ZERO], ..Default::default() };
         self.show();
@@ -482,7 +490,10 @@ impl<'a> Script<'a> {
             return self.leave("Back to normal: the Transformers part does not answer.");
         }
         // Time stands still, and does not have to be made up for.
-        if paused { return }
+        if paused {
+            if let Some(v) = &mut self.voice { v.quiet(now) }
+            return;
+        }
         a.play += f64::from(dt);
         let mut c = controls::read(&self.n, keys, &self.config, a.form, dt);
         let carried = a.car.as_ref().filter(|car| a.wheel.is_some() && self.n.exists(car.id)).map(|car| car.now(&self.n));
@@ -580,6 +591,16 @@ impl<'a> Script<'a> {
             self.pictures.draw(&self.n, &a.frame.sheets);
             self.timing.sheets = self.timing.sheets.max(a.frame.sheets.len());
         }
+        if a.wheel.is_some() && self.n.is(h::IS_ENTITY_VISIBLE, &[i(ped)]) {
+            Car::hide_driver(&self.n, ped);
+            a.shows += 1;
+            if a.shows <= 5 { notes.push("GTA shows the driver again: hidden".into()) }
+        }
+        let mut said = vec![];
+        if let Some(v) = &mut self.voice {
+            v.watch(&self.n, a.car.as_ref().filter(|_| a.wheel.is_some()).map(|c| c.id), a.frame.position, now);
+            said = std::mem::take(&mut v.notes);
+        }
         let told = std::mem::take(&mut a.fight.notes);
         self.show();
         if self.config.timing {
@@ -588,6 +609,10 @@ impl<'a> Script<'a> {
                 let k = usize::from(t.starts_with("GTA hit him"));
                 self.blows[k] += 1;
                 if self.blows[k] <= [800, 80][k] { self.log(&t) }
+            }
+            for t in said {
+                self.spoken += 1;
+                if self.spoken <= 400 { self.log(&t) }
             }
             for t in notes {
                 self.hitches += 1;
@@ -656,6 +681,7 @@ impl<'a> Script<'a> {
                 n.call(h::SET_ENTITY_COLLISION, &[p, 1, 1]);
                 n.call(h::FREEZE_ENTITY_POSITION, &[p, 0]);
                 n.visible(ped, true);
+                n.call(h::RESET_ENTITY_ALPHA, &[p]);
                 n.call(h::SET_PED_CAN_RAGDOLL, &[p, 1]);
                 n.call(h::SET_ENTITY_CAN_BE_DAMAGED, &[p, b(a.player.damage)]);
                 n.call(h::SET_PED_CAN_BE_DRAGGED_OUT, &[p, 1]);
@@ -666,6 +692,7 @@ impl<'a> Script<'a> {
             }
             if let Some(car) = a.car.take() { car.remove(n) }
             n.call(h::SET_POLICE_IGNORE_PLAYER, &[n.call(h::PLAYER_ID, &[]) as u32 as u64, 0]);
+            if let Some(v) = &mut self.voice { v.end(n) }
         }
         self.pictures.unload(&self.n);
         let model = self.model();
@@ -696,6 +723,7 @@ impl Active {
     /// The parts are his again.
     fn get_out(&mut self, n: &Natives) {
         self.wheel = None;
+        n.call(h::RESET_ENTITY_ALPHA, &[i(self.player.ped)]);
         hold(n, self.player.ped, self.fight.on());
         match &self.car { Some(c) if n.exists(c.id) => c.park(n), _ => self.car = None }
         self.camera.take_back(n, &self.frame);

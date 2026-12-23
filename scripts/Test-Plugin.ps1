@@ -23,7 +23,9 @@ try {
     $config = [IO.File]::ReadAllText((Join-Path $project 'config/config.ini')) -replace '(?m)^map =.*$', "map = $($Paths.map -replace '\\', '/')"
     # Everything of the sound is worked out, but nobody is to hear it.
     $config = $config -replace '(?m)^volume =.*$', 'volume = 0.001'
+    $config = $config -replace '(?m)^voice_volume =.*$', 'voice_volume = 0.001'
     [IO.File]::WriteAllText("$stage/GtaTransformers/config.ini", $config)
+    if (Test-Path -LiteralPath $Paths.voice) { & "$PSScriptRoot/Voice-Pack.ps1" -From $Paths.voice -To "$stage/GtaTransformers" }
     $failed = 0
     foreach ($play in $Plays) {
         "== $play"

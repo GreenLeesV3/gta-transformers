@@ -66,6 +66,7 @@ As a car you have GTA's own controls; T or Y changes back. More in **[docs/PLAYI
 | [INSTALL](docs/INSTALL.md) | what you need, step by step, updating, removing, help with errors |
 | [PLAYING](docs/PLAYING.md) | controls, fighting, settings, choosing another car |
 | [DESIGN](docs/DESIGN.md) | how it works inside, and what was measured |
+| [VOICE](docs/VOICE.md) | giving him a radio voice with your own lines |
 | [LIBRARY-ISSUES](docs/LIBRARY-ISSUES.md) | what the character library needed changed for this |
 | [CONTRIBUTING](CONTRIBUTING.md) | reporting problems, tests, rules |
 | [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md) | whose work this builds on |
