@@ -3,7 +3,7 @@
 //! Both threads live until the process ends: the library must stay on one thread, and may not be unloaded.
 use crate::abi::{self, Camera, Input, Library, text};
 use crate::effects::{self, Sheet};
-use crate::fight::{Around, Blast, Blow, IMPACTS};
+use crate::fight::{Around, Blast, Blow, IMPACTS, Load};
 use crate::parts::{self, Pose};
 use crate::space;
 use crate::world::{Patch, Reach, World};
@@ -106,6 +106,9 @@ pub struct Frame {
     pub blows: Vec<Blow>,
     pub shots: usize,
     pub blasts: Vec<Blast>,
+    /// What he holds, and what he let go of in this frame: which, and whether he threw it.
+    pub load: Option<Load>,
+    pub released: Vec<(i32, bool)>,
     /// His weapons' fire, sparks, smoke and dust.
     pub sheets: Vec<Sheet>,
     /// Where a person can stand: under him, or where he last stood.
@@ -167,6 +170,8 @@ struct Session {
     shown: Option<Vec3>,
     airborne: bool,
     planar: Vec3,
+    /// His hands' place at the last two ticks, while he holds something.
+    grips: [Option<Mat4>; 2],
     /// Library mesh and mirroring -> joint, model, the part's middle.
     meshes: HashMap<(u32, bool), Vec<(usize, Option<u32>, Vec3)>>,
     /// Library texture and glow -> its picture in the pack; the meshes of effects that never change.
@@ -301,7 +306,7 @@ impl Engine {
         library.open(&self.settings.character, space::to_tf(floor - origin + Vec3::Z * 0.05).to_array(), turned, self.settings.volume > 0.).map_err(error)?;
         self.session = Some(Session {
             epoch, origin, patch, reach, asked: false, safe: floor, lost: 0., looked: 0,
-            ticks: [(floor, heading); 2], since: 0., shown: None, airborne: false, planar: Vec3::ZERO, meshes: HashMap::new(), pictures: HashMap::new(), sheets: HashMap::new(),
+            ticks: [(floor, heading); 2], since: 0., shown: None, airborne: false, planar: Vec3::ZERO, grips: [None; 2], meshes: HashMap::new(), pictures: HashMap::new(), sheets: HashMap::new(),
         });
         library.set_world(&triangles).map_err(error)?;
         // He starts a little above the ground: let him settle before anyone sees him.
@@ -379,6 +384,8 @@ impl Engine {
         let there = |p: Option<Vec3>| p.filter(|a| a.is_finite()).map(|a| space::to_tf(a - s.origin).to_array());
         library.set_aim(there(around.aim), around.solid).map_err(error)?;
         library.set_focus(there(around.lock), there(around.strike)).map_err(error)?;
+        library.set_offer(around.offer.filter(|o| o.at.is_finite() && o.half.is_finite()).map(|o| (o.hold as u32, o.id as u32, space::to_tf(o.at - s.origin).to_array(), o.half))).map_err(error)?;
+        if around.lost { library.lose_load().map_err(error)? }
         for (kind, from) in &around.hurt {
             library.damage_player(IMPACTS[(*kind).min(IMPACTS.len() - 1)], space::to_tf(*from - s.origin).to_array()).map_err(error)?;
         }
@@ -392,6 +399,8 @@ impl Engine {
             .map(|h| Blow { id: h.target as i32, damage: h.damage, at: place(h.point), from: place(h.from) }).collect();
         let shots = library.take_shots().map_err(error)?.len();
         let blasts = library.take_blasts().map_err(error)?.iter().map(|b| Blast { slot: b.slot as usize, at: place(b.at), radius: b.radius }).collect();
+        let released = library.take_released().map_err(error)?.into_iter().map(|(id, thrown)| (id as i32, thrown)).collect();
+        let held = library.load_held().map_err(error)?;
         let library_ms = clock.elapsed().as_secs_f32() * 1e3 - world_ms;
 
         let mut out = vec![];
@@ -465,8 +474,17 @@ impl Engine {
             s.ticks = [if before.0.distance(exact) > 8. { (exact, turn) } else { before }, (exact, turn)];
         }
         let part = (s.since / TICK).clamp(0., 1.);
+        let grip = held.and_then(|h| h.1).map(|m| Mat4::from_cols_array(&m)).filter(Mat4::is_finite);
+        if ran > 0 || grip.is_none() { s.grips = [s.grips[1].filter(|_| grip.is_some()).or(grip), grip] }
         let position = s.ticks[0].0.lerp(s.ticks[1].0, part);
         let heading = s.ticks[0].1 + ((s.ticks[1].1 - s.ticks[0].1 + 180.).rem_euclid(360.) - 180.) * part;
+        // His hands move with him, as he is seen now.
+        let load = held.map(|(id, _)| Load { id: id as i32, grip: s.grips[0].zip(s.grips[1]).map(|(a, b)| {
+            let [(_, qa, pa), (_, qb, pb)] = [a, b].map(|m| m.to_scale_rotation_translation());
+            let him = Mat4::from_rotation_translation(Quat::from_rotation_y(space::heading_to_tf(heading)), space::to_tf(position - s.origin));
+            let (_, rotation, at) = space::matrix_to_gta(him * Mat4::from_rotation_translation(qa.slerp(qb, part).normalize(), pa.lerp(pb, part))).to_scale_rotation_translation();
+            Pose { position: at + s.origin, rotation }
+        }) });
         let drift = s.shown.map_or(Vec3::ZERO, |p| (position - p) / dt.max(1e-3));
         let drift = if drift.length() < 90. { drift } else { Vec3::ZERO };
         s.shown = Some(position);
@@ -517,6 +535,8 @@ impl Engine {
             blows,
             shots,
             blasts,
+            load,
+            released,
             sheets,
             safe: s.safe,
             ms: [library_ms, world_ms, clock.elapsed().as_secs_f32() * 1e3],

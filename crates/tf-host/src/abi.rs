@@ -79,6 +79,8 @@ block!(Target, 32, { id: u32, flags: u32, position: [f32; 3], radius: f32, half_
 block!(Hit, 84, { target: u32, kind: u32, damage: f32, point: [f32; 3], from: [f32; 3], impact: [u8; 48] });
 block!(Shot, 76, { slot: u32, muzzle: [f32; 3], direction: [f32; 3], weapon: [u8; 48] });
 block!(Blast, 20, { slot: u32, at: [f32; 3], radius: f32 });
+block!(Load, 72, { id: u32, held: u32, grip: [f32; 16] });
+block!(Released, 8, { id: u32, thrown: u32 });
 block!(State, 264, {
     body: u32, native_state: u32, flags: u32, weapon_slot: u32, position: [f32; 3], centre: [f32; 3],
     rotation: [f32; 4], velocity: [f32; 3], aim: [f32; 3], health: f32, max_health: f32, nitro: f32,
@@ -170,6 +172,10 @@ calls! {
     set_aim: fn(*const f32, u32);
     set_focus: fn(u32, *const f32, *const f32);
     take_blasts: fn(*mut Blast, u32);
+    set_offer: fn(u32, u32, *const f32, f32);
+    lose_load: fn();
+    load_held: fn(*mut Load);
+    take_released: fn(*mut Released, u32);
     set_volume: fn(f32);
     sounds: fn(*mut u8, u32);
     heal: fn(f32);
@@ -292,6 +298,24 @@ impl Library {
         let mut out = [Blast::default(); 32];
         let n = self.check(unsafe { (self.c.take_blasts)(out.as_mut_ptr(), out.len() as u32) })?;
         Ok(out[..n as usize].to_vec())
+    }
+    /// What he takes at the next grab press: 1 a block, 2 a pole, 3 something small; its number, place and half its greatest length.
+    pub fn set_offer(&self, offer: Option<(u32, u32, [f32; 3], f32)>) -> Result<()> {
+        let (kind, id, at, half) = offer.unwrap_or_default();
+        self.check(unsafe { (self.c.set_offer)(kind, id, at.as_ptr(), half) }).map(drop)
+    }
+    pub fn lose_load(&self) -> Result<()> { self.check(unsafe { (self.c.lose_load)() }).map(drop) }
+    /// What he has in his hands, and where they hold it, seen from his feet and heading.
+    pub fn load_held(&self) -> Result<Option<(u32, Option<[f32; 16]>)>> {
+        let mut l = Load::default();
+        self.check(unsafe { (self.c.load_held)(&mut l) })?;
+        Ok((l.held > 0).then_some((l.id, (l.held == 2).then_some(l.grip))))
+    }
+    /// What he let go of, and whether he threw it.
+    pub fn take_released(&self) -> Result<Vec<(u32, bool)>> {
+        let mut out = [Released::default(); 8];
+        let n = self.check(unsafe { (self.c.take_released)(out.as_mut_ptr(), out.len() as u32) })?;
+        Ok(out[..n as usize].iter().map(|r| (r.id, r.thrown != 0)).collect())
     }
     /// 0 to 1. At 0 nothing new begins to sound.
     pub fn set_volume(&self, volume: f32) -> Result<()> {

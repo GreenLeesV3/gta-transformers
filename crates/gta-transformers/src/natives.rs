@@ -18,7 +18,7 @@ unsafe extern "C" {
     pub fn shv_unregister(module: *mut std::ffi::c_void);
     pub fn shv_wait();
     pub fn shv_pin() -> i32;
-    fn shv_all(cars: i32, out: *mut i32, size: i32) -> i32;
+    fn shv_all(what: i32, out: *mut i32, size: i32) -> i32;
     fn shv_call(hash: u64, args: *const u64, count: u32) -> *const u64;
 }
 /// The game's vector: every number has a slot of eight bytes.
@@ -48,7 +48,7 @@ pub fn joaat(name: &str) -> u64 {
 
 /// Asked of ScriptHookV itself. The number is what a played GTA hears.
 #[derive(Clone, Copy, PartialEq)]
-pub enum World { People = 1, Cars = 2 }
+pub enum World { People = 1, Cars = 2, Things = 3 }
 pub struct Natives {
     thread: ThreadId,
     _local: PhantomData<Rc<()>>,
@@ -84,14 +84,14 @@ impl Natives {
     pub fn float(&self, hash: u64, args: &[u64]) -> f32 { f32::from_bits(self.raw(hash, args)[0] as u32) }
     pub fn vector(&self, hash: u64, args: &[u64]) -> Vec3 { Vec3::from(self.raw(hash, args).map(|v| f32::from_bits(v as u32))) }
 
-    /// Everyone, or every vehicle, in GTA's world now.
+    /// Everyone, every vehicle or every object in GTA's world now.
     pub fn all(&self, what: World) -> Vec<i32> {
         assert_eq!(self.thread, thread::current().id(), "a script function called from another thread");
-        let mut list = vec![0i32; 512];
+        let mut list = vec![0i32; 2048];
         #[cfg(not(feature = "asi"))]
         let count = (self.play)(what as u64, &[list.as_mut_ptr() as u64])[0] as usize;
         #[cfg(feature = "asi")]
-        let count = unsafe { shv_all(i32::from(what == World::Cars), list.as_mut_ptr(), list.len() as i32) }.max(0) as usize;
+        let count = unsafe { shv_all(what as i32, list.as_mut_ptr(), list.len() as i32) }.max(0) as usize;
         list.truncate(count);
         list
     }

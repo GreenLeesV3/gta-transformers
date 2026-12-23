@@ -63,6 +63,64 @@ fn all() -> i32 {
             let gap = f.trace.iter().map(|(p, _)| f.targets.iter().map(|t| (Vec3::from(t.position) - p).with_y(0.).length() - t.radius).fold(9., f32::min)).fold(9., f32::min);
             ok(format!("blows at {} {x} {y}: {} hits, the first after {:.2} s, no closer than {gap:.2} m", if car { "a car" } else { "someone" }, f.hits.len(), first as f32 / 30.), !f.hits.is_empty());
         } },
+        "grab" => for (kind, name, x) in [(1, "a block", 0f32), (2, "a pole", 0.), (3, "something small", 1.5)] {
+            f.home();
+            // Library axes: he looks along +Z. Offered as the game does it, until he has it.
+            f.l.set_offer(Some((kind, 77, [x, 0.5, 3.5], 1.5))).unwrap();
+            f.aim = Some(Vec3::new(60., 3., 0.));
+            f.run(3, 0);
+            let (mut took, mut there, mut last) = (0, 0, String::new());
+            let grip = |f: &F| f.l.load_held().unwrap().and_then(|(id, g)| { assert_eq!(id, 77); g }).map(|m| glam::Mat4::from_cols_array(&m));
+            for k in 1..90 {
+                let s = f.step(if k < 4 { button::GRAB } else { 0 });
+                if took == 0 && f.l.load_held().unwrap().is_some() { took = k; f.l.set_offer(None).unwrap(); }
+                if there == 0 && s.flags & flag::HOLDING != 0 { there = k }
+                last = text(&s.phase);
+                if k % 6 == 0 && let Some(m) = grip(&f) { let (_, r, p) = m.to_scale_rotation_translation(); println!("    {k} {last}: hands at {p:.2}, x {:.2} y {:.2} z {:.2}", r * Vec3::X, r * Vec3::Y, r * Vec3::Z) }
+            }
+            ok(format!("he takes {name}: in his hands after {:.2} s, up after {:.2} s, then {last}", took as f32 / 30., there as f32 / 30.), took > 0 && there > took && last == "robot" && grip(&f).is_some());
+            // He walks with it, and neither jumps nor shoots.
+            let mut phases = BTreeSet::new();
+            for k in 0..40 { phases.insert(text(&f.step(if k < 4 { button::JUMP } else { button::R2 }).phase)); }
+            ok(format!("with it he does not jump or shoot: {phases:?}, {} shots", f.shots.len()), phases.len() == 1 && f.shots.is_empty() && grip(&f).is_some());
+            let (mut out, mut k, turn) = (vec![], 0, f.l.state().unwrap().rotation);
+            while out.is_empty() && k < 90 { f.step(if k < 4 { button::GRAB } else { 0 }); k += 1; out = f.l.take_released().unwrap(); }
+            let now = f.l.state().unwrap().rotation;
+            let h = |r: [f32; 4]| tf_host::space::heading_of(glam::Quat::from_array(r)).to_degrees();
+            ok(format!("thrown {:.2} s after the button: {out:?}, turned from {:.0} to {:.0} degrees", k as f32 / 30., h(turn), h(now)), out == [(77, true)] && f.l.load_held().unwrap().is_none());
+            f.run(60, 0);
+            // Again: put down with the change button, and lost when he is hit.
+            for (how, thrown) in [("the change button", 0), ("a blast", 1), ("it is gone", 2)] {
+                f.l.set_offer(Some((kind, 78, [0., 0.5, 3.5], 1.5))).unwrap();
+                f.l.teleport([0., 0.05, 0.], 0.).unwrap();
+                f.run(3, 0); f.run(4, button::GRAB); f.run(70, 0);
+                let had = f.l.load_held().unwrap().is_some();
+                f.l.set_offer(None).unwrap();
+                match thrown { 1 => f.l.damage_player("IMPACT_EXPLOSION_MED", [0., 1., 5.]).unwrap(), 2 => f.l.lose_load().unwrap(), _ => {} }
+                let mut out = vec![];
+                for k in 0..120 { f.step(if k < 4 && thrown == 0 { button::TRANSFORM } else { 0 }); out.extend(f.l.take_released().unwrap()); }
+                let s = f.l.state().unwrap();
+                ok(format!("{name}, {how}: had it {had}, {out:?}, then {} holding {}", text(&s.phase), s.flags & flag::HOLDING != 0), had && out == [(78, false)] && s.flags & flag::HOLDING == 0 && text(&s.phase) == "robot");
+                f.l.heal(5000.).unwrap();
+            }
+        },
+        // With a post in his hands the strike button swings it.
+        "swing" => for half in [1.5f32, 3., 4.5] {
+            f.home();
+            f.l.set_offer(Some((2, 77, [0., 0.5, 3.5], half))).unwrap();
+            f.run(3, 0); f.run(4, button::GRAB); f.run(70, 0);
+            f.l.set_offer(None).unwrap();
+            let someone = fight::Someone { id: 1, middle: Vec3::new(0., -5., 0.9), half: 0.9, radius: 0.35, ahead: Vec3::ZERO, solid: false, near: true };
+            f.targets = someone.targets(Vec3::ZERO).collect();
+            f.focus[1] = Some(tf_host::space::to_tf(someone.middle));
+            f.hits.clear();
+            let mut phases = BTreeSet::new();
+            for k in 0..120 { phases.insert(text(&f.step(if k % 30 < 4 { button::ATTACK } else { 0 }).phase)); }
+            let out = f.l.take_released().unwrap();
+            ok(format!("a post of {:.0} m: {} hits, damage {:?}, {phases:?}, let go {out:?}", half * 2., f.hits.len(), f.hits.iter().map(|h| h.damage).collect::<Vec<_>>()), !f.hits.is_empty() && out.is_empty());
+            f.run(6, button::TRANSFORM); f.run(60, 0);
+            f.l.take_released().unwrap();
+        },
         "bump" => {
             f.home();
             let car = fight::Someone { id: 1, middle: Vec3::new(0., -9., 0.7), half: 0.7, radius: 1., ahead: Vec3::X * 1.4, solid: true, near: false };

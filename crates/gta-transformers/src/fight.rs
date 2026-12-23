@@ -3,6 +3,7 @@
 //! What GTA does to the hidden player at his feet is passed on to him.
 use crate::config::Config;
 use crate::crowd::{Crowd, Near, SIGHT};
+use crate::grab::Grab;
 use crate::natives::{Natives, b, f, hash as h, i, joaat};
 use glam::{Vec3, Vec3Swizzles};
 use tf_host::abi::{Input, button};
@@ -38,6 +39,9 @@ pub struct Fight {
     full: i32,
     asked: bool,
     pub crowd: Crowd,
+    grab: Grab,
+    /// Where a throw would go, and how that place moves.
+    goal: (Vec3, Vec3),
     /// Whom he keeps his aim on, until the key is pressed again; and whom his blows go for.
     lock: Option<i32>,
     strike: Option<i32>,
@@ -67,10 +71,11 @@ fn impact(lost: f32) -> Option<usize> {
     match lost { l if l < 2. => None, l if l <= 70. => Some(0), l if l <= 160. => Some(1), l if l <= 600. => Some(2), _ => Some(3) }
 }
 impl Fight {
-    pub fn new(n: &Natives, config: &Config, ped: i32, now: f64) -> Self {
+    /// `parts`: his own, which are objects of GTA's too.
+    pub fn new(n: &Natives, config: &Config, ped: i32, parts: impl Iterator<Item = i32>, now: f64) -> Self {
         let p = i(ped);
         let mut me = Self {
-            on: config.fight, before: None, full: 0, asked: false, crowd: Crowd::default(), lock: None, strike: None, held: 0, enemies: vec![], hurt: vec![],
+            on: config.fight, before: None, full: 0, asked: false, crowd: Crowd::default(), grab: Grab::new(parts), goal: (Vec3::ZERO, Vec3::ZERO), lock: None, strike: None, held: 0, enemies: vec![], hurt: vec![],
             struck: -9., fired: -9., hit: now, thrown: -9., blast: -9., reported: -9., on_someone: false, aim: false, bar: 1., notes: vec![],
         };
         if !me.on { return me }
@@ -92,6 +97,7 @@ impl Fight {
     pub fn on(&self) -> bool { self.on }
     /// The player as he was. Safe to call at any time, and twice.
     pub fn end(&mut self, n: &Natives, ped: i32) {
+        self.grab.end(n);
         self.crowd.end(n);
         if std::mem::take(&mut self.asked) { n.call(h::REMOVE_WEAPON_ASSET, &[joaat(BULLET)]); }
         let Some(was) = self.before.take() else { return };
@@ -125,10 +131,7 @@ impl Fight {
     }
     /// Whom a blow is meant for: the nearest one where he is told to go, or where he looks.
     fn before_him(&self, n: &Natives, at: &Frame, view: &View, input: &Input) -> Option<i32> {
-        let forward = view.forward.with_z(0.).normalize_or(Vec3::Y);
-        let [x, y] = input.left;
-        let wish = Vec3::new(forward.y, -forward.x, 0.) * x + forward * y;
-        let ahead = if wish.length() > 0.3 { wish.normalize() } else { facing(at) };
+        let ahead = toward(at, view, input);
         self.crowd.near.iter().filter_map(|o| {
             let to = (o.at - at.position).with_z(0.);
             let away = to.length();
@@ -149,6 +152,7 @@ impl Fight {
             if self.on { self.suffer(n, ped, car, at, now) }
             return Around { heal: self.heal(at, now, dt), ..Default::default() };
         }
+        (self.crowd.apart, self.crowd.in_hand) = (self.grab.apart(), usize::from(self.grab.carries()));
         self.crowd.update(n, ped, own, at.position);
         for bump in self.crowd.touch(n, at, now) { self.bump(n, ped, bump, at, now) }
         self.notes.append(&mut self.crowd.notes);
@@ -170,9 +174,13 @@ impl Fight {
         }
         self.lock = lock;
         if input.buttons & button::ATTACK != 0 { self.struck = now }
-        if input.buttons & (button::R1 | button::R2) != 0 { self.fired = now }
+        let carries = self.grab.carries();
+        if input.buttons & (button::R1 | button::R2) != 0 && !carries { self.fired = now }
         self.aim = now - self.fired < 1.2;
-        let striking = now - self.struck < 1.;
+        // With his hands full he strikes only if it is a post.
+        let striking = now - self.struck < 1. && (!carries || self.grab.swings());
+        around.lost = self.grab.lost();
+        around.offer = self.grab.offer(n, ped, &self.crowd, at, toward(at, view, input));
         // Whom a blow goes for is decided when it begins, and stays.
         self.strike = if !striking { None } else {
             let close = |id: &i32| self.crowd.get(*id).is_some_and(|o| o.at.distance(at.position) < REACH + 3.);
@@ -184,14 +192,16 @@ impl Fight {
             // Where it will be when the shot arrives.
             let flight = FLIGHT[usize::from(input.buttons & button::R1 != 0)];
             let v = n.vector(h::GET_ENTITY_VELOCITY, &[i(o.id)]);
+            self.goal = (o.at, if v.is_finite() { v } else { Vec3::ZERO });
             let to = o.at + if v.is_finite() { v * (o.at.distance(at.position) / flight).min(1.5) } else { Vec3::ZERO };
             (around.aim, around.lock, self.on_someone) = (Some(to), Some(to), true);
             return around;
         }
         // From beside him on: what stands between him and the camera is not meant.
         let (from, to) = (view.eye + view.forward * distance, view.eye + view.forward * 300.);
-        let seen = if self.aim { n.seen(from, to, ped) } else { None };
+        let seen = if self.aim || carries { n.seen(from, to, ped) } else { None };
         self.on_someone = seen.is_some_and(|(_, id)| id != 0 && (n.is(h::IS_ENTITY_A_PED, &[i(id)]) || n.is(h::IS_ENTITY_A_VEHICLE, &[i(id)])));
+        self.goal = (seen.map_or(to, |(p, _)| p), Vec3::ZERO);
         (around.aim, around.solid) = (Some(seen.map_or(to, |(p, _)| p)), seen.is_some());
         around
     }
@@ -265,6 +275,7 @@ impl Fight {
     /// The picture has come to what he did in this frame: now it happens in GTA.
     pub fn after(&mut self, n: &Natives, ped: i32, frame: &Frame, shift: Vec3, now: f64) {
         if !self.on { return }
+        for (_, thrown) in &frame.released { self.grab.release(n, frame, thrown.then_some(self.goal)) }
         // The pellets of one shot go off together: GTA gets one explosion for those close to each other.
         let mut bangs: Vec<(Vec3, f32, u32)> = vec![];
         for blast in &frame.blasts {
@@ -322,6 +333,13 @@ impl Fight {
             shoot(p - along * 1.5, p + along * 1.5);
         }
     }
+    /// Every frame, once he has his place: what he holds goes along.
+    pub fn carry(&mut self, n: &Natives, ped: i32, frame: &Frame, shift: Vec3, now: f64, dt: f32) {
+        if !self.on { return }
+        self.grab.carry(n, ped, &mut self.crowd, frame, shift, dt);
+        self.notes.append(&mut self.grab.notes);
+        if std::mem::take(&mut self.grab.crime) { self.report(n, now) }
+    }
     /// Whether the camera should look past his shoulder.
     pub fn aiming(&self) -> bool { self.aim }
     /// His health, and the crosshair while he aims.
@@ -341,11 +359,18 @@ impl Fight {
                 rect(cx - sx * long * 0.28, cy, long * 0.56, 0.0028, [225, 170, 40, 220]);
                 rect(cx, cy - sy * long * 0.5, 0.0016, long, [225, 170, 40, 220]);
             }
-        } else if self.aim {
+        } else if self.aim || self.grab.carries() {
             rect(0.5, 0.5, 0.0036, 0.0064, [0, 0, 0, 150]);
             rect(0.5, 0.5, 0.0021, 0.0037, if self.on_someone { [215, 70, 55, 230] } else { [225, 225, 225, 230] });
         }
     }
+}
+/// Where he is told to go, or else where he looks.
+fn toward(at: &Frame, view: &View, input: &Input) -> Vec3 {
+    let forward = view.forward.with_z(0.).normalize_or(Vec3::Y);
+    let [x, y] = input.left;
+    let wish = Vec3::new(forward.y, -forward.x, 0.) * x + forward * y;
+    if wish.length() > 0.3 { wish.normalize() } else { facing(at) }
 }
 fn facing(at: &Frame) -> Vec3 { Vec3::new(-at.heading.to_radians().sin(), at.heading.to_radians().cos(), 0.) }
 #[cfg(test)]

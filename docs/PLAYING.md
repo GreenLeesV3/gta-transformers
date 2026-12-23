@@ -13,7 +13,7 @@ few seconds, because his files are read.
 | Hit | E | X |
 | Transform | T | Y |
 | Block | Shift | LT |
-| Grab | Q | B |
+| Grab, throw | Q | B |
 | Gun | left mouse | RT |
 | Plasma | right mouse | RB |
 | Lock on, press again to let go | middle mouse or F | LB |
@@ -28,6 +28,14 @@ As a car he has GTA's driving, camera and keys. T or Y changes back, also in the
 * The gun's shots are slow and drop a little, as in his own game. The plasma is a spread of eight: best up close.
 * The bar shows his health. Left alone for 8 seconds he repairs himself. When he is destroyed you are yourself again, unhurt; F9 brings him back.
 * He stops at cars or pushes them, and knocks people aside. The police notice.
+
+## Picking up and throwing
+
+* Q takes the nearest one in front of him: people, dead or alive, cars and vans, motorcycles, and loose things of the street. Not buses and trucks.
+* Q or E throws it where the crosshair is, or at the one he is locked on. T puts it down.
+* A post or another long thin thing stays in his hand: E swings it, Q throws it.
+* With his hands full he does not jump, shoot or transform. A heavy hit makes him drop it.
+* What he throws hurts whom it hits, and a car thrown hard enough burns. The police notice. With `fight = no` he picks up nothing.
 
 ## Climbing
 

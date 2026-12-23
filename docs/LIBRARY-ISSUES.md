@@ -68,3 +68,24 @@ version (`54f2e4c`). What this mod needs differently is in `patches/port.patch`,
 * Here: `patches/port.patch` adds `tf_set_aim`, `tf_take_shots` (slot, muzzle, direction, weapon) and `tf_heal`.
 * His lock-on, his choice of whom to strike, where his shots go off, and the volume are the library's own business too. The patch adds `tf_set_focus`,
   `tf_take_blasts`, `tf_set_volume` and `tf_sounds`; with a solid aim a shot goes off there, and the engine is silent while the host drives.
+
+## 9. He rolls on the spot, or stays "in the air" on the ground, while he fires
+
+Seen in the game, then found with `tf-stuck <dll> <cache dir> <map> BumbleBee [first seed] [seeds]`: a minute of random running, jumping, firing and key taps at
+each of eight wild places. Before, every run hung for up to 5.4 s; now 0.0 s in 15 of 15 **[measured]**. Four causes, all in the untouched library:
+
+* **The dodge inside a strafe jump.** A movement key tapped twice while firing starts the dodge (`strafe_dodge_n`) also in the strafe jump and its fall.
+  Dodge and landing then replace each other's clip without end, and the stick is ignored. Where: the strafe block in `tf-bevy/src/actor.rs`.
+  Here: a dodge begins only on foot, and a jump ends one.
+* **Wedged between steep faces he is never supported.** He hangs there, falling faster and faster on the spot, with the fall clip in a loop.
+  Here: falling at 3 m/s and more but hardly moving for four ticks counts as standing (`hold_when_wedged`).
+* **A refused strafe jump rolls all the same.** On bumpy ground the launch can be refused; the clip played for a second. Where: `tf-core/src/jump.rs`.
+  Here: he stood when the key was pressed, so the launch counts; if it is refused, or he is down again before the clip ends, he lands at once.
+* **In the air the stick adds speed against a rock without end** (46 m/s, standing still). Here: no more than he really moves, or 8 m/s.
+
+## 10. A host cannot give him something to pick up
+
+* Not a fault: he takes only the port's own props.
+* Here: `patches/port.patch` adds `tf_set_offer` (what a grab press takes: a block, a pole or something small), `tf_load_held` (what he holds, and where his hands
+  have it, seen from his feet and heading), `tf_take_released` (what he let go of, thrown or not) and `tf_lose_load`.
+* Checked with `tf-fight <dll> <cache dir> BumbleBee <parts.json> grab` and `swing`.

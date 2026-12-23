@@ -42,6 +42,15 @@ impl Someone {
         })
     }
 }
+/// How he takes something: with both hands, as a pole, or in one hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold { Block = 1, Pole, Small }
+/// Something within his reach. He takes it when the grab button is pressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Offer { pub id: i32, pub hold: Hold, pub at: Vec3, pub half: f32 }
+/// What he has in his hands, and where they are. None: not known yet, he is only just taking it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Load { pub id: i32, pub grip: Option<crate::parts::Pose> }
 /// What GTA has to say about the fight, for one frame of the library.
 #[derive(Clone, Debug, Default)]
 pub struct Around {
@@ -53,6 +62,9 @@ pub struct Around {
     /// Whom he keeps his aim on, and whom his blows go for.
     pub lock: Option<Vec3>,
     pub strike: Option<Vec3>,
+    pub offer: Option<Offer>,
+    /// What he held is gone.
+    pub lost: bool,
     /// Hits on him: which of `IMPACTS`, and from where.
     pub hurt: Vec<(usize, Vec3)>,
     /// Health he gets back.

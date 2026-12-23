@@ -26,14 +26,14 @@ pub struct Near {
     pub size: Vec3,
     pub at: Vec3,
     pub ahead: Vec3,
-    away: f32,
+    pub away: f32,
 }
 impl Near {
     fn radius(&self) -> f32 { if self.person { 0.35 } else { self.size.x.clamp(0.4, 2.) } }
     /// From the middle to the last circle's.
     fn row(&self) -> Vec3 { if self.person { Vec3::ZERO } else { self.ahead * (self.size.y - self.radius()).clamp(0., 7.) } }
     /// The nearest point of its outline, on the ground plan, and how far away that is.
-    fn edge(&self, from: Vec3) -> (Vec3, f32) {
+    pub fn edge(&self, from: Vec3) -> (Vec3, f32) {
         let row = self.row().with_z(0.);
         let k = if row.length_squared() > 1e-4 { ((from - self.at).dot(row) / row.length_squared()).clamp(-1., 1.) } else { 0. };
         let to = (self.at + row * k - from).with_z(0.);
@@ -48,6 +48,9 @@ pub struct Bump { pub id: i32, pub person: bool, pub speed: f32 }
 #[derive(Default)]
 pub struct Crowd {
     pub near: Vec<Near>,
+    /// In his hands or just out of them: no obstacle, and nothing he runs into. The first `in_hand` are not even there for him.
+    pub apart: Vec<i32>,
+    pub in_hand: usize,
     looked: u32,
     /// When he last ran into each of them.
     bumped: HashMap<i32, f64>,
@@ -62,7 +65,9 @@ impl Crowd {
         if self.looked % 8 == 0 { self.look(n, me, own, at) }
         self.looked = self.looked.wrapping_add(1);
         let mut gone = vec![];
+        let taken = &self.apart[..self.in_hand.min(self.apart.len())];
         self.near.retain_mut(|o| {
+            if taken.contains(&o.id) { return false }
             if !n.exists(o.id) {
                 if o.away < 8. { gone.push((o.id, o.person, o.away)) }
                 return false;
@@ -82,7 +87,7 @@ impl Crowd {
         let mut found: Vec<Near> = vec![];
         for world in [World::People, World::Cars] {
             for id in n.all(world) {
-                if id == me || id == own || !n.exists(id) { continue }
+                if id == me || id == own || self.apart.iter().take(self.in_hand).any(|a| *a == id) || !n.exists(id) { continue }
                 let p = n.vector(h::GET_ENTITY_COORDS, &[i(id), 1]);
                 let away = p.distance(at);
                 if p.is_finite() && away <= SIGHT { found.push(Near { id, person: world == World::People, size: Vec3::new(0.35, 0.35, 0.9), at: p, ahead: Vec3::Y, away }) }
@@ -118,19 +123,26 @@ impl Crowd {
         for id in self.held.drain(..) { if n.exists(id) { n.let_go(id) } }
         self.near.clear();
     }
+    /// He takes it into his hands: whoever carries it holds it in GTA's world from now on. Whether we did.
+    pub fn hand_over(&mut self, id: i32) -> bool {
+        let had = self.held.len();
+        self.held.retain(|h| *h != id);
+        self.near.retain(|o| o.id != id);
+        self.held.len() < had
+    }
     pub fn get(&self, id: i32) -> Option<&Near> { self.near.iter().find(|o| o.id == id) }
     /// For the library: the nearest ones, and always the two he has in mind. `near`: who has to be there for his fists.
     pub fn others(&self, minds: [Option<i32>; 2], near: impl Fn(&Near) -> bool) -> Vec<Someone> {
         let mut out: Vec<&Near> = self.near.iter().take(TOLD).collect();
         for id in minds.into_iter().flatten() { if !out.iter().any(|o| o.id == id) { out.extend(self.get(id)) } }
-        out.into_iter().map(|o| o.someone(near(o))).collect()
+        out.into_iter().filter(|o| !self.apart.contains(&o.id)).map(|o| o.someone(near(o))).collect()
     }
     /// His body against theirs. The library already keeps him out of cars; here GTA's side of it: they stop at him, or are pushed.
     pub fn touch(&mut self, n: &Natives, him: &Frame, now: f64) -> Vec<Bump> {
         let mut bumps = vec![];
         let u = him.velocity.with_z(0.);
         for o in &self.near {
-            if o.away > 14. || o.at.z - o.size.z > him.position.z + TALL || o.at.z + o.size.z < him.position.z + 0.3 { continue }
+            if self.apart.contains(&o.id) || o.away > 14. || o.at.z - o.size.z > him.position.z + TALL || o.at.z + o.size.z < him.position.z + 0.3 { continue }
             let (to, gap) = o.edge(him.position);
             let id = i(o.id);
             let fresh = self.bumped.get(&o.id).is_none_or(|t| now - t > 1.2);

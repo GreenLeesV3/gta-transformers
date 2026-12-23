@@ -31,7 +31,9 @@ EXPORT void scriptRegister(HMODULE, void (*main)()) { body = main; }
 EXPORT void scriptUnregister(HMODULE) {}
 EXPORT void scriptWait(DWORD) { SwitchToFiber(game); }
 EXPORT int worldGetAllVehicles(int* out, int) { int n = 0; for (auto& [id, t] : things) if (t.car) out[n++] = id; return n; }
-static int others(int* out) { int n = 0; for (auto& [id, t] : things) if (id < 100 && !t.car) out[n++] = id; return n; }
+static int others(int* out) { int n = 0; for (auto& [id, t] : things) if (id < 70 && !t.car) out[n++] = id; return n; }
+// 70 to 99 are loose things.
+EXPORT int worldGetAllObjects(int* out, int size) { int n = 0; for (auto& [id, t] : things) if ((id >= 70 && !t.car) && n < size) out[n++] = id; return n; }
 EXPORT int worldGetAllPeds(int* out, int) { return others(out); }
 EXPORT void keyboardHandlerRegister(KeyboardHandler k) { keys = k; }
 EXPORT void keyboardHandlerUnregister(KeyboardHandler) {}
@@ -65,7 +67,7 @@ EXPORT PUINT64 nativeCall() {
     case SET_ENTITY_HEALTH: things.at(e).health = static_cast<int>(args[1]); break;
     case GET_PED_MAX_HEALTH: out[0] = 200; break;
     case GET_VEHICLE_BODY_HEALTH: case GET_VEHICLE_ENGINE_HEALTH: put(0, 1000.f); break;
-    case IS_ENTITY_A_PED: out[0] = things.count(e) && e < 100 && !things.at(e).car; break;
+    case IS_ENTITY_A_PED: out[0] = things.count(e) && e < 70 && !things.at(e).car; break;
     case IS_ENTITY_A_VEHICLE: out[0] = things.count(e) && things.at(e).car; break;
     case IS_ENTITY_DEAD: out[0] = things.count(e) && things.at(e).health < 100; break;
     case GET_MODEL_DIMENSIONS: for (int k = 0; k < 2; ++k) { auto* p = reinterpret_cast<float*>(args[k + 1]); const float s = k ? 1.f : -1.f; p[0] = s; p[2] = 2.4f * s; p[4] = 0.7f * s; } break;
@@ -75,6 +77,8 @@ EXPORT PUINT64 nativeCall() {
     case HAS_WEAPON_ASSET_LOADED: out[0] = 1; break;
     case SHOOT_SINGLE_BULLET_BETWEEN_COORDS: ++bullets; break;
     case GET_SCRIPT_TASK_STATUS: out[0] = told ? 1 : 7; break;
+    case IS_ENTITY_VISIBLE: out[0] = things.at(e).visible; break;
+    case DOES_ENTITY_HAVE_PHYSICS: out[0] = 1; break;
     case GET_ENTITY_COORDS: for (int k = 0; k < 3; ++k) put(k, things.at(e).at[k]); break;
     case CREATE_OBJECT_NO_OFFSET: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false }; out[0] = next; break;
     case DELETE_OBJECT: things.erase(*reinterpret_cast<int*>(args[0])); break;
@@ -133,6 +137,12 @@ extern "C" EXPORT int stage_fight(int what, int ahead) {
     if (what == 7) { Thing t = p; t.at[1] += ahead; t.at[2] -= 0.3f; t.visible = t.solid = t.car = true; t.frozen = false; t.health = 1000; things[60] = t; }
     if (what == 8) return int(100 * std::hypot(things.at(60).speed[0], things.at(60).speed[1]));
     if (what == 9) return int(100 * std::hypot(things.at(60).at[0] - p.at[0], things.at(60).at[1] - p.at[1]));
+    // 10: a loose thing stands `ahead`. 11: how high above his feet someone (50), the car (60) or it (70) is, in cm, 12: how fast it goes, 13: whether his hands have it.
+    if (what == 10) { Thing t = p; t.at[1] += ahead; t.visible = t.solid = true; t.frozen = false; things[70] = t; }
+    if (what == 11) return int(100 * (things.at(ahead).at[2] - p.at[2] + 1));
+    if (what == 12) return int(100 * std::hypot(things.at(ahead).speed[0], things.at(ahead).speed[1], things.at(ahead).speed[2]));
+    if (what == 13) return things.at(ahead).frozen && !things.at(ahead).solid;
+    if (what == 14) { things.erase(ahead); return 0; }
     return what == 1 ? things.at(50).health : what == 2 ? bullets : p.health;
 }
 extern "C" EXPORT void stage_pad(unsigned b) { pad = b; }
@@ -246,6 +256,22 @@ int main(int argc, char** argv) {
         pad(on | 1u << 30); run(260); pad(on); run(20);
         char what[120]; sprintf_s(what, "a car in his way: he is %.1f m from its middle, it goes %.1f m/s, %d vanished", fight(9, 0) / 100., fight(8, 0) / 100., fight(6, 0));
         check(what, fight(9, 0) > 200 && fight(9, 0) < 700 && fight(8, 0) > 20 && fight(6, 0) == 0);
+        // He picks up what stands before him, and throws it.
+        fight(14, 60); fight(14, 50);
+        const unsigned grab = 1u << 1;
+        for (const int id : { 70, 60, 50 }) {
+            fight(id == 70 ? 10 : id == 60 ? 7 : 0, 3); run(40);
+            pad(on | grab); run(12); pad(on); run(200);
+            const int up = fight(11, id), held = fight(13, id), drawn = fight(12, id);
+            const char* name = id == 70 ? "a thing" : id == 60 ? "a car" : "a person";
+            sprintf_s(what, "he picks up %s: %.1f m above his feet, %s, %.1f m/s", name, up / 100., held ? "in his hands" : "free", drawn / 100.);
+            check(what, id == 50 ? drawn > 200 : held && up > 400);
+            pad(on | grab); run(12); pad(on);
+            int fastest = 0; for (int k = 0; k < 120; ++k) { run(1); fastest = std::max(fastest, fight(12, id)); }
+            sprintf_s(what, "he throws %s: %.0f m/s, %s", name, fastest / 100., fight(13, id) ? "STILL HELD" : "free");
+            check(what, fastest > 2000 && !fight(13, id));
+            fight(14, id); run(60);
+        }
         fight(3, 30); run(60);
         check("a bullet", fight(4, 0) > 5000 && shown > 100);
         fight(3, 900); run(200);

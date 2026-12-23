@@ -1,5 +1,10 @@
 # Changes
 
+## Not yet published
+
+* He picks up people, vehicles and loose things, carries them over his head and throws them; posts can be swung.
+* Fixed: firing while he moved, jumped or stood among rocks could leave him rolling on the spot, or "in the air" on the ground, for seconds.
+
 ## 0.1.0 - 23 December 2026
 
 First public version. Made for GTA V Enhanced 1.0.1158.16, story mode.

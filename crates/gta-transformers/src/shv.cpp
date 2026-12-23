@@ -42,8 +42,10 @@ extern "C" const std::uint64_t* shv_call(std::uint64_t hash, const std::uint64_t
     tf_native_end(sequence);
     return result;
 }
-// Everyone, or every vehicle, that GTA has in its world now.
-extern "C" int shv_all(int cars, int* out, int size) { return cars ? worldGetAllVehicles(out, size) : worldGetAllPeds(out, size); }
+// Everyone (1), every vehicle (2) or every object (3) that GTA has in its world now.
+extern "C" int shv_all(int what, int* out, int size) {
+    return what == 1 ? worldGetAllPeds(out, size) : what == 2 ? worldGetAllVehicles(out, size) : worldGetAllObjects(out, size);
+}
 // The worker threads run this module's code, so it may never be unloaded.
 extern "C" int shv_pin() {
     HMODULE module = nullptr;

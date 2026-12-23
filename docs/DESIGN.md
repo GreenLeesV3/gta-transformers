@@ -147,6 +147,11 @@ and the robot wears that vehicle's textures so both forms belong together.
   Now it is not set, and the hidden car waits 25 m above. Should anyone still vanish within 8 m, `log.txt` says so, and after three the near ones are held.
 * **Collision.** Cars are rows of solid circles for the library, so he stops 1.85 m from their side **[measured]**. In GTA a car that comes at him stops, one he
   walks into is pushed by its size, and people within 1.6 m of a moving robot are thrown aside. Above 6 to 8 m/s it hurts **[guessed]**. Works with `fight = no` too.
+* **Picking up.** `grab.rs` offers the library the nearest one within 3.2 m in front of him; the library decides when he takes, throws or drops it, and says where
+  his hands are. Vehicles and things are frozen, without collision, and placed in the hands every frame; a person stays a ragdoll and is drawn to the hand by speed,
+  so they dangle. While he has it, GTA is told that it is needed, and gets it back afterwards. Thrown: a low arc to the crosshair at 27 (vehicle), 30 (person) or
+  36 m/s (thing) **[guessed; the original's 30 to 75 are for its own world]**. A sudden loss of speed counts as the impact and does the harm **[guessed amounts]**.
+  A thing of the map that does not move by itself after the throw is put back and not offered again.
 * **Damage to him.** The hidden player stands at his feet, solid and unseen, with 20,000 health that is filled up every frame: what is missing was a hit.
   It becomes one of four of the original's hits (7.5, 20, 50, 125 of 1500 health). The limits between them are **guessed**; `log.txt` has the real numbers.
   Off his feet at most every 5 s. After a heavy hit the original spares him for about a second, so shells kill slower than bullets.

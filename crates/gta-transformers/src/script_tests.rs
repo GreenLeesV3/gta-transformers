@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use tf_host::engine::{Carried, Event, Form, Frame, Job};
 use tf_host::effects::Sheet;
-use tf_host::fight::{Around, Blast, Blow};
+use tf_host::fight::{Around, Blast, Blow, Hold, Load};
 use tf_host::parts::Pose;
 
 /// Holds T down when true.
@@ -50,6 +50,10 @@ struct Gta {
     crimes: usize,
     /// GTA refuses to make vehicles.
     no_cars: bool,
+    /// Objects of GTA's own (numbers from 80), those it never moves, and who is held as a mission's.
+    fixed: HashSet<i32>,
+    kept: HashSet<i32>,
+    posts: HashSet<i32>,
 }
 fn person(at: Vec3) -> Thing { Thing { at, visible: true, solid: true, frozen: false, hurt: true, ragdoll: true, speed: Vec3::ZERO, car: false, health: 200 } }
 fn gta() -> (Rc<RefCell<Gta>>, Natives) {
@@ -69,6 +73,9 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
         ceiling: false,
         given_away: 0,
         no_cars: false,
+        fixed: HashSet::new(),
+        kept: HashSet::new(),
+        posts: HashSet::new(),
         most: 200,
         bullets: vec![],
         explosions: vec![],
@@ -120,22 +127,32 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
                 [id as u64, 0, 0]
             }
             h::DELETE_VEHICLE => { let id = unsafe { *(a[0] as *const i32) }; assert!(g.seat != Some(id), "deleted with the player in it"); assert!(g.things.remove(&id).is_some_and(|t| t.car)); [0; 3] }
-            h::SET_ENTITY_AS_NO_LONGER_NEEDED => { let id = unsafe { *(a[0] as *const i32) }; g.given_away += 1; g.things.remove(&id); [0; 3] }
+            h::SET_ENTITY_AS_NO_LONGER_NEEDED => { let id = unsafe { *(a[0] as *const i32) }; g.given_away += 1; g.kept.remove(&id); if id > 100 { g.things.remove(&id); } [0; 3] }
             h::SET_PED_INTO_VEHICLE => { g.seat = Some(a[1] as i32); [0; 3] }
             h::IS_PED_IN_VEHICLE => one(g.seat == Some(a[1] as i32)),
-            h::SET_ENTITY_VELOCITY => { g.things.get_mut(&e).unwrap().speed = Vec3::new(v(1), v(2), v(3)); [0; 3] }
+            h::SET_ENTITY_VELOCITY => { if g.fixed.contains(&e) { return [0; 3] } g.things.get_mut(&e).unwrap().speed = Vec3::new(v(1), v(2), v(3)); [0; 3] }
             // As in GTA: along its nose, whatever it did before.
             h::SET_VEHICLE_FORWARD_SPEED => { g.things.get_mut(&e).unwrap().speed = Vec3::Y * v(1); [0; 3] }
             h::GET_ENTITY_VELOCITY => { let p = g.things[&e].speed; [f(p.x), f(p.y), f(p.z)] }
             h::GET_ENTITY_QUATERNION => { for (k, q) in [0., 0., 0., 1.].into_iter().enumerate() { unsafe { (a[k + 1] as *mut f32).write(q) } } [0; 3] }
             1 | 2 => {
                 // The world's people, or its vehicles.
-                let list: Vec<i32> = g.things.iter().filter(|(k, t)| (**k < 100 || t.car) && !(**k > 100 && !t.car) && t.car == (hash == 2)).map(|(k, _)| *k).collect();
+                let list: Vec<i32> = g.things.iter().filter(|(k, t)| (**k < 80 || t.car) && t.car == (hash == 2)).map(|(k, _)| *k).collect();
                 for (k, id) in list.iter().enumerate() { unsafe { (a[0] as *mut i32).add(k).write(*id) } }
                 [list.len() as u64, 0, 0]
             }
+            3 => {
+                let list: Vec<i32> = g.things.iter().filter(|(k, t)| **k >= 80 && !t.car).map(|(k, _)| *k).collect();
+                for (k, id) in list.iter().enumerate() { unsafe { (a[0] as *mut i32).add(k).write(*id) } }
+                [list.len() as u64, 0, 0]
+            }
+            h::IS_ENTITY_VISIBLE => one(g.things[&e].visible),
+            h::DOES_ENTITY_HAVE_PHYSICS => one(true),
+            h::GET_ENTITY_MODEL => [if g.posts.contains(&e) { 77 } else { 5 }, 0, 0],
+            h::SET_ENTITY_AS_MISSION_ENTITY => { g.kept.insert(e); [0; 3] }
+            h::IS_ENTITY_A_MISSION_ENTITY => one(g.kept.contains(&e)),
             h::IS_ENTITY_DEAD => one(g.yes.contains(&hash) || g.things.get(&e).is_some_and(|t| t.health < 100)),
-            h::IS_ENTITY_A_PED => one(g.things.get(&e).is_some_and(|t| !t.car)),
+            h::IS_ENTITY_A_PED => one(e < 80 && g.things.get(&e).is_some_and(|t| !t.car)),
             h::IS_ENTITY_A_VEHICLE => one(g.things.get(&e).is_some_and(|t| t.car)),
             h::GET_ENTITY_HEALTH => [g.things[&e].health as u64, 0, 0],
             h::SET_ENTITY_HEALTH => { let most = if e == PED { g.most } else { 200 }; g.things.get_mut(&e).unwrap().health = (a[1] as i32).min(most); [0; 3] }
@@ -143,6 +160,7 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::SET_PED_MAX_HEALTH => { g.most = a[1] as i32; [0; 3] }
             h::GET_VEHICLE_BODY_HEALTH | h::GET_VEHICLE_ENGINE_HEALTH => [f(1000.), 0, 0],
             h::HAS_WEAPON_ASSET_LOADED | h::HAS_STREAMED_TEXTURE_DICT_LOADED => one(true),
+            h::GET_MODEL_DIMENSIONS if a[0] == 77 => { for (k, s) in [(1, 0f32), (2, 1.)] { unsafe { let mut p = Vector::default(); (p.x, p.y, p.z) = (0.3 * s, 0.3 * s, 6. * s); (a[k] as *mut Vector).write(p) } } [0; 3] }
             h::GET_MODEL_DIMENSIONS => { for (k, s) in [(1, -1f32), (2, 1.)] { unsafe { let mut p = Vector::default(); (p.x, p.y, p.z) = (s, 2.4 * s, 0.7 * s); (a[k] as *mut Vector).write(p) } } [0; 3] }
             h::ADD_OWNED_EXPLOSION => { assert_eq!((a[6], a[7]), (0, 1), "neither heard nor seen"); g.explosions.push((e, Vec3::new(v(1), v(2), v(3)))); [0; 3] }
             h::DRAW_TEXTURED_POLY => { let t = |k: usize| unsafe { std::ffi::CStr::from_ptr(a[k] as _) }.to_str().unwrap().to_string(); assert_eq!((t(13), t(14)), ("tfx".into(), "one".into())); assert_eq!((a[9], a[12]), (200, 90)); g.sheets += 1; [0; 3] }
@@ -161,11 +179,11 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
     (g, n)
 }
 /// The engine, played by the test: it answers what is asked, at once.
-struct Played { jobs: Receiver<Job>, events: Sender<Event>, at: Vec3, frames: usize, parts: Vec<(u32, Pose)>, stopped: usize, speed: f32, fall: f32, asleep: u32, changes: usize, told: f64, form: Form, turn: f64, carried: Option<Carried>, others: usize, hurt: Vec<usize>, blows: Vec<Blow>, blasts: Vec<Blast>, sheets: Vec<Sheet>, seen: Around }
+struct Played { jobs: Receiver<Job>, events: Sender<Event>, at: Vec3, frames: usize, parts: Vec<(u32, Pose)>, stopped: usize, speed: f32, fall: f32, asleep: u32, changes: usize, told: f64, form: Form, turn: f64, carried: Option<Carried>, others: usize, hurt: Vec<usize>, blows: Vec<Blow>, blasts: Vec<Blast>, sheets: Vec<Sheet>, seen: Around, load: Option<Load>, released: Vec<(i32, bool)> }
 fn engine() -> (Played, Link) {
     let (tx, jobs) = sync_channel(32);
     let (events, rx) = channel();
-    (Played { jobs, events, at: Vec3::ZERO, frames: 0, parts: vec![], stopped: 0, speed: 0., fall: 0., asleep: 0, changes: 0, told: 0., form: Form::Robot, turn: 0., carried: None, others: 0, hurt: vec![], blows: vec![], blasts: vec![], sheets: vec![], seen: Around::default() }, Link::new((tx, rx)))
+    (Played { jobs, events, at: Vec3::ZERO, frames: 0, parts: vec![], stopped: 0, speed: 0., fall: 0., asleep: 0, changes: 0, told: 0., form: Form::Robot, turn: 0., carried: None, others: 0, hurt: vec![], blows: vec![], blasts: vec![], sheets: vec![], seen: Around::default(), load: None, released: vec![] }, Link::new((tx, rx)))
 }
 impl Played {
     fn answer(&mut self) {
@@ -193,7 +211,7 @@ impl Played {
                     let drift = Vec3::new(self.speed, 0., self.fall);
                     self.at += drift * dt;
                     let Event::Frame(f) = frame(self, epoch) else { unreachable!() };
-                    self.events.send(Event::Frame(Box::new(Frame { time, drift, velocity: drift, form: self.form, health: 1500., full: 1500., blows: std::mem::take(&mut self.blows), blasts: std::mem::take(&mut self.blasts), sheets: self.sheets.clone(), ..*f }))).unwrap();
+                    self.events.send(Event::Frame(Box::new(Frame { time, drift, velocity: drift, form: self.form, health: 1500., full: 1500., blows: std::mem::take(&mut self.blows), blasts: std::mem::take(&mut self.blasts), sheets: self.sheets.clone(), load: self.load, released: std::mem::take(&mut self.released), ..*f }))).unwrap();
                     if self.asleep > 0 { return }
                     Ok(())
                 }
@@ -675,4 +693,100 @@ fn the_lock_holds_until_it_is_pressed_again_or_the_other_is_dead() {
     p.g.borrow_mut().things.retain(|k, _| !(50..60).contains(k));
     p.tick(true);
     p.whole();
+}
+#[test]
+fn he_picks_up_people_cars_and_things_and_throws_them() {
+    // Who, how he takes it, and the pack's own number for it.
+    for (name, id, hold) in [("a person", 20, Hold::Small), ("a car", 60, Hold::Block), ("a post", 80, Hold::Pole), ("something that cannot move", 81, Hold::Pole)] {
+        for thrown in [true, false] {
+            println!("== {name}, thrown: {thrown}");
+            let (e, mut link) = engine();
+            let mut p = Play::new(&mut link, e);
+            p.begin();
+            p.run(20);
+            assert!(p.e.seen.offer.is_none(), "{:?}", p.e.seen.offer);
+            let him = p.e.at;
+            let foot = him + Vec3::Y * 3.;
+            {
+                let mut g = p.g.borrow_mut();
+                g.things.insert(id, Thing { car: id == 60, health: if id == 60 { 1000 } else { 200 }, ..person(foot) });
+                if id >= 80 { g.posts.insert(id); }
+                if id == 81 { g.fixed.insert(id); }
+            }
+            p.run(30);
+            let o = p.e.seen.offer.expect("offered");
+            assert_eq!((o.id, o.hold), (id, hold));
+            if id != 20 { assert!(id == 80 || id == 81 || p.e.others == 1) }
+            // The library has it in his hands, over his head and turned over.
+            let hands = him + Vec3::new(0., 0.4, 5.4);
+            p.e.load = Some(Load { id, grip: Some(Pose { position: hands, rotation: Quat::from_rotation_x(std::f32::consts::PI) }) });
+            p.run(30);
+            {
+                let g = p.g.borrow();
+                let t = &g.things[&id];
+                assert!(p.e.seen.offer.is_none() && p.e.others == 0, "he does not run into what he holds");
+                assert!(g.kept.contains(&id), "GTA may not take it away");
+                match id {
+                    20 => assert!(t.speed.length() > 3. && t.speed.z > 0. && !t.frozen && t.solid, "drawn to his hand: {t:?}"),
+                    60 => assert!(t.frozen && !t.solid && (t.at - hands - Vec3::Z * 0.7).length() < 0.01, "on his palms: {t:?}"),
+                    // By its lower end, which now points up: its foot is where GTA counts its place.
+                    _ => assert!(t.frozen && !t.solid && (t.at.z - hands.z).abs() < 0.6, "{t:?} {hands}"),
+                }
+            }
+            p.e.load = None;
+            p.e.released = vec![(id, thrown)];
+            p.run(6);
+            {
+                let g = p.g.borrow();
+                let t = &g.things[&id];
+                assert!(!t.frozen && t.solid);
+                if id != 81 { assert_eq!(t.speed.length() > 20., thrown, "{t:?}") }
+                assert!(g.crimes > 0 || id >= 80 && !thrown);
+            }
+            // It hits a wall.
+            p.g.borrow_mut().things.get_mut(&id).unwrap().speed = Vec3::ZERO;
+            p.run(450);
+            {
+                let g = p.g.borrow();
+                let t = &g.things[&id];
+                assert!(!g.kept.contains(&id), "given back to GTA");
+                if id == 20 { assert_eq!(t.health < 100, thrown, "{t:?}") }
+                if id == 81 { assert!(t.at.distance(foot) < 0.01, "put back: {t:?}") }
+            }
+            p.tick(true);
+            p.g.borrow_mut().things.remove(&id);
+            p.whole();
+        }
+    }
+}
+#[test]
+fn what_he_holds_is_given_back_however_it_ends() {
+    for (name, id) in [("a person", 20), ("a car", 60), ("a post", 80)] {
+        for how in ["the key", "a cutscene", "GTA takes it away"] {
+            println!("== {name}, {how}");
+            let (e, mut link) = engine();
+            let mut p = Play::new(&mut link, e);
+            p.begin();
+            let at = p.e.at + Vec3::Y * 3.;
+            p.g.borrow_mut().things.insert(id, Thing { car: id == 60, ..person(at) });
+            p.run(20);
+            p.e.load = Some(Load { id, grip: Some(pose(12.)) });
+            p.run(20);
+            match how {
+                "the key" => p.tick(true),
+                "a cutscene" => { p.g.borrow_mut().yes.insert(h::IS_CUTSCENE_PLAYING); p.run(2); p.g.borrow_mut().yes.remove(&h::IS_CUTSCENE_PLAYING); p.run(2); }
+                _ => {
+                    p.g.borrow_mut().things.remove(&id);
+                    p.run(3);
+                    assert!(p.e.seen.lost, "the library hears of it");
+                    p.e.load = None;
+                    p.run(10);
+                    assert!(!p.e.seen.lost && p.s.active());
+                    p.tick(true);
+                }
+            }
+            if let Some(t) = p.g.borrow().things.get(&id) { assert!(!t.frozen && t.solid && t.visible && !p.g.borrow().kept.contains(&id), "{t:?}") }
+            p.whole();
+        }
+    }
 }

@@ -6,6 +6,7 @@ mod config;
 mod controls;
 mod crowd;
 mod fight;
+mod grab;
 mod natives;
 mod script;
 #[cfg(test)]

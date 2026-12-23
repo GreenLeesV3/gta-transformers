@@ -391,7 +391,7 @@ impl<'a> Script<'a> {
         };
         let yaw = n.vector(h::GET_GAMEPLAY_CAM_ROT, &[2]).z.to_radians();
         let mut camera = Camera::new(if yaw.is_finite() { yaw } else { 0. }, &frame);
-        let fight = Fight::new(n, &self.config, ped, self.last);
+        let fight = Fight::new(n, &self.config, ped, self.props.iter().flat_map(|p| p.objects.iter().copied()), self.last);
         hold(n, ped, fight.on());
         n.call(h::SET_PED_CAN_RAGDOLL, &[p, 0]);
         n.call(h::SET_ENTITY_CAN_BE_DAMAGED, &[p, b(fight.on() && player.damage)]);
@@ -539,6 +539,7 @@ impl<'a> Script<'a> {
         if a.dead > 3. { return self.leave("Back to normal: he was destroyed.") }
         // Ours goes along until GTA's has taken over.
         if a.wheel.is_none_or(|since| a.play - since < f64::from(LENT) + 0.1) { a.camera.update(&self.n, dt, c.turn, &seen, ped, a.fight.aiming(), a.fight.locked()) }
+        a.fight.carry(&self.n, ped, &a.frame, shift, now, dt);
         a.fight.draw(&self.n, &a.frame, dt);
         self.pictures.load(&self.n);
         if a.wheel.is_none() {

@@ -1,6 +1,6 @@
 # GTA Transformers
 
-Press a key in the story mode of **GTA V Enhanced** and become **BumbleBee**. Run, jump, climb buildings, fight the police, transform in the
+Press a key in the story mode of **GTA V Enhanced** and become **BumbleBee**. Run, jump, climb buildings, fight the police, throw cars, transform in the
 middle of a leap and drive off as a real GTA car.
 
 He is the playable character of *Transformers: The Game* (PC, 2007), with his own movement, animations, weapons and sounds, run inside GTA by the

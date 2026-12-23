@@ -26,7 +26,7 @@ With both games installed (not running) and the mod built:
 | `scripts/Test-Plugin.ps1` | the finished plugin, the real library and the real map in a stand-in for GTA. `-Plays close,open,fight` do not measure time |
 | `scripts/Test-Plugin.ps1 -Plays ride,busy` | no hitches while changing form; let nothing else run |
 | `scripts/Test-Install.ps1` | installing and removing in a pretend game folder |
-| `target/release/tf-walk`, `tf-fight`, `tf-climb`, `tf-smooth` | him on GTA's collision, without GTA (`cargo build --release -p tf-host`) |
+| `target/release/tf-walk`, `tf-fight`, `tf-climb`, `tf-smooth`, `tf-stuck` | him on GTA's collision, without GTA (`cargo build --release -p tf-host`) |
 | `scripts/Publish-Check.ps1` | nothing private and no game file is about to be committed |
 
 * A script function of GTA's that is new here goes into `crates/gta-transformers/natives.txt`, into the pretend GTA in `script_tests.rs` and into

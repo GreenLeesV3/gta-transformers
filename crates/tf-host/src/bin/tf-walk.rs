@@ -71,7 +71,13 @@ fn main() {
         let up = w.last.position.z - floor;
         failures += ok(&format!("a car {:.2} s after the key, {up:.1} m up, rising at {before:.1} then {:.1} m/s", frames as f32 / 60., w.last.velocity.z), w.last.form == Form::Vehicle && up > 1. && (w.last.velocity.z - before).abs() < 2., &w.last);
         w.run(3., 0, Vec2::ZERO);
-        failures += ok("lands as a car", w.last.form == Form::Vehicle && w.last.position.z < floor + 1., &w.last);
+        // On the ground, or on a roof: right on top of something of the map's either way.
+        let under = {
+            let p = w.last.position;
+            let patch = tf_host::world::World::open(map.as_ref()).unwrap().patch(p, 20.);
+            [(0., 0.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into_iter().filter_map(|(x, y)| patch.ground(p + Vec3::new(x, y, 1.), 40.)).max_by(f32::total_cmp).map_or(99., |z| p.z - z)
+        };
+        failures += ok(&format!("lands as a car, {under:.1} m above what lies below"), w.last.form == Form::Vehicle && (w.last.position.z < floor + 1. || under < 0.6), &w.last);
         // From high up: robot, car and robot again before he is down.
         w.carried = Some(Carried { ground: w.last.position + Vec3::Z * 250., rotation: Quat::IDENTITY, velocity: Vec3::ZERO });
         w.run(0.2, 0, Vec2::ZERO);
