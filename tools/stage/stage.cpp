@@ -1,0 +1,275 @@
+// A stand-in for ScriptHookV.dll with a very small GTA in it, to run the finished plugin outside the game.
+// Built twice by Test-Plugin.ps1: with STAGE_DLL as ScriptHookV.dll, without it as the program that plays the scene.
+#define NOMINMAX
+#include <Windows.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <thread>
+#include <vector>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+typedef void (*KeyboardHandler)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
+typedef std::uint64_t UINT64_;
+#ifdef STAGE_DLL
+#include "hashes.h"
+struct Thing { float at[3]; bool visible, solid, frozen; bool car = false; float speed[3] = { 0, 0, 0 }; float turn[4] = { 0, 0, 0, 1 }; int health = 200; };
+static int seat;
+static std::map<int, Thing> things{ { 7, { { 195.f, -934.f, 31.7f }, true, true, false } } };
+static void* game; static void* fiber; static void (*body)(); static KeyboardHandler keys;
+static std::uint64_t hash_, args[40], out[4]; static unsigned count_; static int next = 100;
+static int bullets, sheets, lost; static bool camera, told; static unsigned long long moves; static unsigned pad; static float heading;
+static void CALLBACK entry(void*) { body(); SwitchToFiber(game); }
+#define EXPORT __declspec(dllexport)
+EXPORT void scriptRegister(HMODULE, void (*main)()) { body = main; }
+EXPORT void scriptUnregister(HMODULE) {}
+EXPORT void scriptWait(DWORD) { SwitchToFiber(game); }
+EXPORT int worldGetAllVehicles(int* out, int) { int n = 0; for (auto& [id, t] : things) if (t.car) out[n++] = id; return n; }
+static int others(int* out) { int n = 0; for (auto& [id, t] : things) if (id < 100 && !t.car) out[n++] = id; return n; }
+EXPORT int worldGetAllPeds(int* out, int) { return others(out); }
+EXPORT void keyboardHandlerRegister(KeyboardHandler k) { keys = k; }
+EXPORT void keyboardHandlerUnregister(KeyboardHandler) {}
+EXPORT void nativeInit(UINT64 h) { hash_ = h; count_ = 0; }
+EXPORT void nativePush64(UINT64 v) { args[count_++] = v; }
+static float fl(int k) { float v; memcpy(&v, &args[k], 4); return v; }
+static void put(int k, float v) { out[k] = 0; memcpy(&out[k], &v, 4); }
+EXPORT PUINT64 nativeCall() {
+    memset(out, 0, sizeof out);
+    const int e = static_cast<int>(args[0]);
+    switch (hash_) {
+    case PLAYER_PED_ID: out[0] = 7; break;
+    case DOES_ENTITY_EXIST: out[0] = things.count(e); break;
+    case IS_SCREEN_FADED_IN: case IS_PLAYER_CONTROL_ON: case IS_MODEL_VALID: case HAS_MODEL_LOADED: case GET_ENTITY_CAN_BE_DAMAGED: out[0] = 1; break;
+    case IS_USING_KEYBOARD_AND_MOUSE: out[0] = !pad; break;
+    // Pad buttons 201 and up as bits; bit 31 means there is a pad, bit 30 pushes the stick forward.
+    case IS_DISABLED_CONTROL_PRESSED: out[0] = args[1] > 200 && args[1] < 230 && pad >> (args[1] - 201) & 1; break;
+    case GET_DISABLED_CONTROL_NORMAL: put(0, args[1] == 196 && pad >> 30 & 1 ? -1.f : 0.f); break;
+    case GET_ENTITY_HEADING: put(0, heading); break;
+    case TASK_STAND_STILL: told = true; break;
+    case CLEAR_PED_TASKS_IMMEDIATELY: told = false; seat = 0; break;
+    case CREATE_VEHICLE: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false, true }; out[0] = next; break;
+    case DELETE_VEHICLE: things.erase(*reinterpret_cast<int*>(args[0])); break;
+    case SET_PED_INTO_VEHICLE: seat = static_cast<int>(args[1]); break;
+    case IS_PED_IN_VEHICLE: out[0] = seat && seat == static_cast<int>(args[1]); break;
+    case SET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) things.at(e).turn[k] = fl(k + 1); break;
+    case GET_ENTITY_QUATERNION: for (int k = 0; k < 4; ++k) *reinterpret_cast<float*>(args[k + 1]) = things.at(e).turn[k]; break;
+    case SET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) things.at(e).speed[k] = fl(k + 1); break;
+    case GET_ENTITY_VELOCITY: for (int k = 0; k < 3; ++k) put(k, things.at(e).speed[k]); break;
+    case GET_ENTITY_HEALTH: out[0] = things.at(e).health; break;
+    case SET_ENTITY_HEALTH: things.at(e).health = static_cast<int>(args[1]); break;
+    case GET_PED_MAX_HEALTH: out[0] = 200; break;
+    case GET_VEHICLE_BODY_HEALTH: case GET_VEHICLE_ENGINE_HEALTH: put(0, 1000.f); break;
+    case IS_ENTITY_A_PED: out[0] = things.count(e) && e < 100 && !things.at(e).car; break;
+    case IS_ENTITY_A_VEHICLE: out[0] = things.count(e) && things.at(e).car; break;
+    case IS_ENTITY_DEAD: out[0] = things.count(e) && things.at(e).health < 100; break;
+    case GET_MODEL_DIMENSIONS: for (int k = 0; k < 2; ++k) { auto* p = reinterpret_cast<float*>(args[k + 1]); const float s = k ? 1.f : -1.f; p[0] = s; p[2] = 2.4f * s; p[4] = 0.7f * s; } break;
+    case HAS_STREAMED_TEXTURE_DICT_LOADED: out[0] = 1; break;
+    case DRAW_TEXTURED_POLY: ++sheets; break;
+    case ADD_OWNED_EXPLOSION: ++bullets; break;
+    case HAS_WEAPON_ASSET_LOADED: out[0] = 1; break;
+    case SHOOT_SINGLE_BULLET_BETWEEN_COORDS: ++bullets; break;
+    case GET_SCRIPT_TASK_STATUS: out[0] = told ? 1 : 7; break;
+    case GET_ENTITY_COORDS: for (int k = 0; k < 3; ++k) put(k, things.at(e).at[k]); break;
+    case CREATE_OBJECT_NO_OFFSET: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false }; out[0] = next; break;
+    case DELETE_OBJECT: things.erase(*reinterpret_cast<int*>(args[0])); break;
+    case SET_ENTITY_COORDS_NO_OFFSET: for (int k = 0; k < 3; ++k) things.at(e).at[k] = fl(k + 1); ++moves;
+        // A leap clears the place, as GTA seems to.
+        if (args[6]) for (auto it = things.begin(); it != things.end();) { auto& t = it->second; const bool close = std::hypot(t.at[0] - fl(1), t.at[1] - fl(2), t.at[2] - fl(3)) < 4; if (close && it->first != 7 && it->first < 100) { ++lost; it = things.erase(it); } else ++it; }
+        break;
+    case SET_ENTITY_VISIBLE: things.at(e).visible = args[1] != 0; break;
+    case SET_ENTITY_COLLISION: things.at(e).solid = args[1] != 0; break;
+    case FREEZE_ENTITY_POSITION: things.at(e).frozen = args[1] != 0; break;
+    case CREATE_CAM: out[0] = 55; break;
+    case RENDER_SCRIPT_CAMS: camera = args[0] != 0; break;
+    case GET_SHAPE_TEST_RESULT: out[0] = 2; break;
+    case ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME: printf("  on screen: %s\n", reinterpret_cast<const char*>(args[0])); break;
+    }
+    return reinterpret_cast<PUINT64>(out);
+}
+extern "C" EXPORT void stage_frame() {
+    if (!game) { game = ConvertThreadToFiber(nullptr); fiber = CreateFiber(256 * 1024, entry, nullptr); }
+    // The simplest car: it goes where it looks, faster with the gas, slower without.
+    static LARGE_INTEGER f, last; LARGE_INTEGER now;
+    if (!f.QuadPart) { QueryPerformanceFrequency(&f); QueryPerformanceCounter(&last); }
+    QueryPerformanceCounter(&now);
+    const float dt = std::min(0.1f, float(now.QuadPart - last.QuadPart) / f.QuadPart); last = now;
+    if (seat && things.count(seat)) {
+        Thing& c = things.at(seat);
+        const float x = -2 * c.turn[3] * c.turn[2], y = 1 - 2 * c.turn[2] * c.turn[2];
+        float v = c.speed[0] * x + c.speed[1] * y;
+        v = std::max(0.f, v + ((pad >> 7 & 1) ? 6.f : -3.f) * dt);
+        c.speed[0] = v * x; c.speed[1] = v * y; c.speed[2] = 0;
+        for (int k = 0; k < 3; ++k) { c.at[k] += c.speed[k] * dt; things.at(7).at[k] = c.at[k]; }
+    }
+    SwitchToFiber(fiber);
+}
+/// 0: no car. 1: it waits unseen. 2: he drives it.
+extern "C" EXPORT int stage_car() {
+    for (auto& [id, t] : things) if (t.car && id > 100) return seat == id && t.visible && !t.frozen && t.solid ? 2 : !t.visible && t.frozen && !t.solid && !seat ? 1 : 3;
+    return 0;
+}
+extern "C" EXPORT void stage_key(DWORD k) { keys(k, 0, 0, 0, 0, 0, 0); keys(k, 0, 0, 0, 0, 1, 1); }
+extern "C" EXPORT void stage_look(int* shown, int* all, int* player, float* at) {
+    *shown = *all = 0;
+    for (auto& [id, t] : things) if (id > 100 && !t.car) { ++*all; *shown += t.visible; }
+    auto& p = things.at(7);
+    *player = p.visible && p.solid && !p.frozen && !camera && !told;
+    memcpy(at, p.at, 12);
+}
+/// 5: effect triangles drawn. 6: how many vanished. 7: a car stands `ahead`. 8: how fast it goes (cm/s). 9: how far he is from it (cm).
+/// 0: someone stands `ahead` of the player. 1: their health. 2: bullets fired. 3: the player is hit for `ahead`. 4: his health.
+extern "C" EXPORT int stage_fight(int what, int ahead) {
+    auto& p = things.at(7);
+    if (what == 0) { Thing t = p; t.at[1] += ahead; t.visible = t.solid = true; t.frozen = false; t.health = 200; things[50] = t; }
+    if (what == 3) p.health -= ahead;
+    if (what == 5) return sheets;
+    if (what == 6) return lost;
+    if (what == 7) { Thing t = p; t.at[1] += ahead; t.at[2] -= 0.3f; t.visible = t.solid = t.car = true; t.frozen = false; t.health = 1000; things[60] = t; }
+    if (what == 8) return int(100 * std::hypot(things.at(60).speed[0], things.at(60).speed[1]));
+    if (what == 9) return int(100 * std::hypot(things.at(60).at[0] - p.at[0], things.at(60).at[1] - p.at[1]));
+    return what == 1 ? things.at(50).health : what == 2 ? bullets : p.health;
+}
+extern "C" EXPORT void stage_pad(unsigned b) { pad = b; }
+extern "C" EXPORT void stage_place(float x, float y, float z, float h) { auto& p = things.at(7); p.at[0] = x; p.at[1] = y; p.at[2] = z; heading = h; }
+/// How far the shown parts have moved since the last call, all together.
+extern "C" EXPORT float stage_moved() {
+    static std::map<int, std::vector<float>> before;
+    float sum = 0;
+    for (auto& [id, t] : things) {
+        if (id <= 100 || !t.visible) continue;
+        auto& b = before[id];
+        if (b.size() == 3) for (int k = 0; k < 3; ++k) sum += std::fabs(b[k] - t.at[k]);
+        b.assign(t.at, t.at + 3);
+    }
+    return sum;
+}
+#else
+int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc < 3) return 2;
+    const bool leave_open = !strcmp(argv[2], "open");
+    const HMODULE hook = LoadLibraryA("ScriptHookV.dll"), mod = LoadLibraryA(argv[1]);
+    if (!hook || !mod) { printf("FAIL load %lu\n", GetLastError()); return 1; }
+    auto frame = reinterpret_cast<void (*)()>(GetProcAddress(hook, "stage_frame"));
+    auto key = reinterpret_cast<void (*)(DWORD)>(GetProcAddress(hook, "stage_key"));
+    auto look = reinterpret_cast<void (*)(int*, int*, int*, float*)>(GetProcAddress(hook, "stage_look"));
+    int shown, all, player, bad = 0; float at[3];
+    const auto run = [&](int frames) { for (int k = 0; k < frames; ++k) { frame(); Sleep(8); } look(&shown, &all, &player, at); };
+    const auto check = [&](const char* what, bool good) { bad += !good; printf("%s %s: %d of %d parts shown, player %s at %.1f %.1f %.1f\n", good ? "ok  " : "FAIL", what, shown, all, player ? "normal" : "hidden", at[0], at[1], at[2]); };
+    if (!strcmp(argv[2], "ride")) {
+        auto pad = reinterpret_cast<void (*)(unsigned)>(GetProcAddress(hook, "stage_pad"));
+        auto place = reinterpret_cast<void (*)(float, float, float, float)>(GetProcAddress(hook, "stage_place"));
+        auto moved = reinterpret_cast<float (*)()>(GetProcAddress(hook, "stage_moved"));
+        auto car = reinterpret_cast<int (*)()>(GetProcAddress(hook, "stage_car"));
+        // GTA keeps every core busy: so many threads do it here.
+        static std::atomic<bool> busy{ true };
+        const int load = argc > 3 ? atoi(argv[3]) : 0;
+        std::vector<std::thread> threads;
+        // Somewhere else, only to look at: walls make him uneven too.
+        const bool elsewhere = argc > 7;
+        if (elsewhere) place(float(atof(argv[4])), float(atof(argv[5])), float(atof(argv[6])), float(atof(argv[7]))); else place(-1336.f, -3044.f, 14.9f, 240.f);
+        run(30);
+        key(VK_F9);
+        for (int k = 0; k < 90 && (run(20), player); ++k) {}
+        check("he is there", !player && shown > 100);
+        for (int k = 0; k < load; ++k) threads.emplace_back([] { volatile double v = 1; while (busy) v = v * 1.0000001; });
+        timeBeginPeriod(1);
+        const unsigned on = 1u << 31, gas = 1u << 7, forward = 1u << 30, change = 1u << 3;
+        LARGE_INTEGER f, a, b, before; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&before);
+        // What is held for how many frames; `watched` is the change of form and what follows it.
+        struct Step { const char* name; unsigned hold; int frames; bool watched; } steps[] = {
+            { "stands", on, 60, false }, { "robot to car, standing", on, 150, true }, { "drives", on | gas, 240, false },
+            { "car to robot, at speed", on | gas, 150, true }, { "runs", on | forward, 90, false }, { "robot to car, running", on | forward, 150, true },
+            { "drives on", on | gas, 200, false }, { "car to robot, at speed", on | gas, 150, true }, { "stands again", on, 60, false } };
+        for (const Step& s : steps) {
+            int still = 0, longest = 0, jumps = 0, begins = -1; const int parts = (look(&shown, &all, &player, at), shown); float last = 0, x[3]; memcpy(x, at, 12);
+            for (int k = 0; k < s.frames; ++k) {
+                QueryPerformanceCounter(&a);
+                const float dt = float(a.QuadPart - before.QuadPart) / f.QuadPart; before = a;
+                pad(s.hold | (s.watched && k < 6 ? change : 0));
+                frame();
+                look(&shown, &all, &player, at);
+                if (begins < 0 && shown != parts) begins = k;
+                still = moved() < 1e-3f ? still + 1 : 0;
+                longest = std::max(longest, still);
+                look(&shown, &all, &player, at);
+                const float d = std::hypot(at[0] - x[0], at[1] - x[1]) / dt; memcpy(x, at, 12);
+                // More than 2.5 m/s from one frame to the next.
+                if (k > 1 && std::fabs(d - last) > 2.5f) ++jumps;
+                last = d;
+                do { QueryPerformanceCounter(&b); if ((b.QuadPart - a.QuadPart) * 1000. / f.QuadPart < 14.) Sleep(1); } while ((b.QuadPart - a.QuadPart) * 1000. / f.QuadPart < 16.6);
+            }
+            char what[120]; sprintf_s(what, "%s: longest standstill %d frames, %d uneven frames, ends at %.0f m/s", s.name, longest, jumps, last);
+            check(what, elsewhere || (s.watched ? longest <= 4 : jumps <= 3));
+            // Which form he should have now, and that he is only one of the two.
+            const int is = car(), should = strstr(s.name, "to car") || strstr(s.name, "drives") ? 2 : 1;
+            const bool one = is == 0 || (is == should && (is == 2 ? shown == 0 : shown > 100));
+            sprintf_s(what, "%s: GTA's car %s; the change began %d frames after the key", s.name, is == 0 ? "is not used" : is == 2 ? "is driven" : is == 1 ? "waits unseen" : "is half there", begins);
+            check(what, one && (!s.watched || (begins >= 0 && begins <= 8)));
+        }
+        key(VK_F9);
+        busy = false;
+        for (auto& t : threads) t.join();
+        run(200);
+        check("he is gone", player && !all);
+        printf("stage: %d failures\n", bad);
+        return bad;
+    }
+    if (!strcmp(argv[2], "fight")) {
+        auto pad = reinterpret_cast<void (*)(unsigned)>(GetProcAddress(hook, "stage_pad"));
+        auto fight = reinterpret_cast<int (*)(int, int)>(GetProcAddress(hook, "stage_fight"));
+        const unsigned on = 1u << 31, strike = 1u << 2, blast = 1u << 5, gun = 1u << 7;
+        run(30);
+        key(VK_F9);
+        for (int k = 0; k < 90 && (run(20), player); ++k) {}
+        pad(on);
+        run(60);
+        check("he is there", !player && shown > 100);
+        for (const unsigned b : { gun, blast }) {
+            const int before = fight(2, 0);
+            pad(on | b); run(120); pad(on); run(60);
+            char what[120]; sprintf_s(what, "his %s went off %d times, %d effect triangles so far", b == gun ? "gun" : "plasma", fight(2, 0) - before, fight(5, 0));
+            check(what, fight(2, 0) > before && fight(5, 0) > 1000 && shown > 100);
+        }
+        fight(0, 4);
+        for (int k = 0; k < 6 && fight(1, 0) >= 100; ++k) { pad(on | strike); run(20); pad(on); run(20); }
+        run(60);
+        check("someone in front of him is struck down", fight(1, 0) < 100);
+        // He walks at a car, which GTA here does not move by itself.
+        fight(7, 12);
+        pad(on | 1u << 30); run(260); pad(on); run(20);
+        char what[120]; sprintf_s(what, "a car in his way: he is %.1f m from its middle, it goes %.1f m/s, %d vanished", fight(9, 0) / 100., fight(8, 0) / 100., fight(6, 0));
+        check(what, fight(9, 0) > 200 && fight(9, 0) < 700 && fight(8, 0) > 20 && fight(6, 0) == 0);
+        fight(3, 30); run(60);
+        check("a bullet", fight(4, 0) > 5000 && shown > 100);
+        fight(3, 900); run(200);
+        check("a tank's shell", fight(4, 0) > 5000 && shown > 100);
+        // A hail of bullets (after a heavy hit the original spares him for a second): in the end the player is back, with his own health.
+        for (int k = 0; k < 600 && !player; ++k) { fight(3, 60); run(3); if (player) break; }
+        run(20);
+        check("destroyed, the player is back", player && !all && fight(4, 0) == 200);
+        printf("stage: %d failures\n", bad);
+        return bad;
+    }
+    run(30);
+    check("before", player && !all);
+    for (int round = 0; round < 2; ++round) {
+        key(VK_F9);
+        for (int k = 0; k < 60 && (run(20), player); ++k) {}
+        run(60);
+        check("he is there", !player && shown > 100 && at[2] > 29 && at[2] < 33);
+        if (leave_open) break;
+        key(VK_F9);
+        run(10);
+        check("he is gone", player && !all && at[2] > 29 && at[2] < 33);
+    }
+    printf("stage: %d failures\n", bad);
+    return bad;
+}
+#endif

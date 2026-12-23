@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/tf-host", "crates/gta-transformers"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/GreenLeesV3/gta-transformers"
+
+[workspace.dependencies]
+glam = "=0.32.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+debug = 1
+
+[profile.dev]
+opt-level = 1

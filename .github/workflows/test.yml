@@ -1,0 +1,21 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nothing private, no game files
+        shell: pwsh
+        run: scripts/Publish-Check.ps1
+      - name: The list of GTA's script functions
+        shell: pwsh
+        run: scripts/Get-Tools.ps1 -Only gta5-nativedb-data
+      - name: Tests
+        run: cargo test --workspace --locked

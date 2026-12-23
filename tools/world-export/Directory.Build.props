@@ -1,0 +1,3 @@
+<Project>
+  <PropertyGroup><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../target/world-export/obj/</BaseIntermediateOutputPath></PropertyGroup>
+</Project>

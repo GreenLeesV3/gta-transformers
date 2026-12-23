@@ -1,0 +1,14 @@
+# Changes
+
+## 0.1.0 - 23 December 2026
+
+First public version. Made for GTA V Enhanced 1.0.1158.16, story mode.
+
+* BumbleBee as the player: walk, run, jump, climb, transform on the ground and in the air.
+* A GTA car as his vehicle form, with GTA's driving; its panels, wheels, plate and paint on the robot.
+* Fighting: blows, gun and plasma with the original's effects and sounds, lock-on, health, police.
+* Cars and people are solid.
+* Setup, build, install and removal by script.
+
+Known limits: only BumbleBee is tested; no shooting as a car; no marks on the ground; narrow walls cannot be climbed; the strength of blows, shots and damage
+is guessed; the weapon effects, the loudness of the sounds and the newest lock-on still have to be judged in the game.

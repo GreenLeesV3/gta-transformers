@@ -1,0 +1,73 @@
+# Playing
+
+Start Story Mode with BattlEye off. Stand outdoors, on foot, and press **F9**. F9 turns you back at any time. The first time after starting GTA takes a
+few seconds, because his files are read.
+
+## Controls
+
+| Robot | Keyboard | Pad |
+|---|---|---|
+| Move | WASD | left stick |
+| Camera | mouse | right stick |
+| Jump | Space | A |
+| Hit | E | X |
+| Transform | T | Y |
+| Block | Shift | LT |
+| Grab | Q | B |
+| Gun | left mouse | RT |
+| Plasma | right mouse | RB |
+| Lock on, press again to let go | middle mouse or F | LB |
+
+As a car he has GTA's driving, camera and keys. T or Y changes back, also in the air.
+
+## Fighting
+
+* A blow goes for the nearest one in front of him, or where you steer. With a lock it goes for the one he is locked on.
+* The lock takes whoever is under the crosshair, else someone close by or shooting at you. Four yellow corners mark them. It lets go when they are
+  dead, gone or about 80 m away.
+* The gun's shots are slow and drop a little, as in his own game. The plasma is a spread of eight: best up close.
+* The bar shows his health. Left alone for 8 seconds he repairs himself. When he is destroyed you are yourself again, unhurt; F9 brings him back.
+* He stops at cars or pushes them, and knocks people aside. The police notice.
+
+## Climbing
+
+Jump at a wall that is flat across his whole width, about 4 m, and keep pushing forward. Narrow or stepped walls do not work.
+
+## Settings
+
+`GtaTransformers/config.ini` in GTA's folder. Changes count from the next start of the game, and an update keeps them.
+
+| Setting | Usual | |
+|---|---|---|
+| `character` | `BumbleBee` | others need their own parts pack and are untested |
+| `key` | `F9` | F1 to F12, a letter or a digit |
+| `car` | `phoenix` | GTA's model name of his vehicle form; `none`: the original's own car and driving |
+| `paint`, `stripes` | `255 170 8`, `12 12 12` | red green blue |
+| `fight` | `yes` | `no`: he hurts nobody and nobody notices him |
+| `map` | filled in | the folder with GTA's collision |
+| `sound`, `volume` | `yes`, `0.5` | his own sounds, 0 to 1 |
+| `mouse`, `stick`, `invert` | `1.0`, `1.0`, `no` | camera |
+| `jump` | `1.25` | how quick a jump is: 1.0 as in the original, more is heavier (0.5 to 2.0) |
+| `timing` | `yes` | writes how long things take to `log.txt` |
+
+### Another car or colour
+
+The robot wears pieces of the car, so they have to be made again. Change `car`, `paint` or `stripes`, close GTA, then:
+
+```powershell
+scripts/Build.ps1
+```
+
+```powershell
+scripts/Install.ps1
+```
+
+Which piece goes where on him is set in `tools/part-pack/kits/BumbleBee.json` and was fitted to the phoenix. Other cars work, but may sit less well.
+
+### More cars in traffic
+
+`scripts/Vehicles-Mod.ps1` can put in *All MP Vehicles in SP*, a separate mod you download yourself (see THIRD-PARTY-NOTICES). It is not needed.
+
+```powershell
+scripts/Vehicles-Mod.ps1 -Mod <unpacked mod> -Loader <unpacked ScriptHookVDotNet Enhanced>
+```

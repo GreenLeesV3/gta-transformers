@@ -1,0 +1,13 @@
+[package]
+name = "tf-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Everything of the mod that needs no running game: the library's binding, axes, GTA's collision, model parts"
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,16 @@
+{
+  "about": "Which of his parts are car parts, and what of GTA's car goes there. Names are checksums of his own parts (tf-export).",
+  "wheels": ["tf_11ffe06e*", "tf_4a97523c*", "tf_2889fea6*", "tf_3fa312a0*", "tf_8d35093d*", "tf_9a1202db*"],
+  "wheel_pairs": ["tf_110351ed*"],
+  "gone": ["tf_7c62cbea*", "tf_8d7eecf8*", "tf_ebad0ad6*", "tf_7dc38dab*", "tf_be003a7f*", "tf_ce491823*", "tf_5dd35449*", "tf_c83126b1*", "tf_4fd1126d*", "tf_133d258c*", "tf_78cf2e4f*"],
+  "panels": [
+    {"parts": ["tf_7b6bf396*", "tf_117f3b8d*"], "from": ["door_dside_f+window_lf", "door_pside_f+window_rf"]},
+    {"parts": ["tf_390bae1f*", "tf_817166d4*"], "from": ["wing_lf-vehicle_mesh", "wing_rf-vehicle_mesh"]}
+  ],
+  "extras": [
+    {"on": ["tf_3bb8cc88*"], "from": "boot+extra_4", "at": [0.05, -0.62, 3.3], "turn": [90, 0, 0], "size": 0.62}
+  ],
+  "plates": [
+    {"on": ["tf_7a0904e8*"], "picture": [0.0382, 0.5285, 0.1008, 0.5596]}
+  ]
+}

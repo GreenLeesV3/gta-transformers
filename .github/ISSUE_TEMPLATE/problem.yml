@@ -1,0 +1,30 @@
+name: Something does not work
+description: A fault while building, installing or playing
+body:
+  - type: markdown
+    attributes:
+      value: "Story mode only. **Never attach files from either game, or anything converted from them.**"
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, what happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GTA V Enhanced version
+      placeholder: 1.0.1158.16
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: What scripts/Check-Setup.ps1 prints
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: GtaTransformers/log.txt
+      description: Look through it first, it names folders on your PC.
+      render: text

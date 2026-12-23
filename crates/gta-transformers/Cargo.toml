@@ -1,0 +1,25 @@
+[package]
+name = "gta-transformers"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The mod inside GTA V: takes over from the player, moves the parts, camera and controls, gives the player back"
+
+[lib]
+name = "gta_transformers"
+crate-type = ["cdylib"]
+
+[features]
+# The real plugin. Without it the crate builds for its tests, with natives that are played by the test.
+asi = []
+
+[dependencies]
+tf-host = { path = "../tf-host" }
+glam.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+cc = "1"

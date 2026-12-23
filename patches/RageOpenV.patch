@@ -1,0 +1,165 @@
+RageOpenV, safety changes for GTA V Enhanced. Licence: GPL-3.0, like RageOpenV itself (https://github.com/Chiheb-Bacha/RageOpenV, f742117).
+The loader stays off unless every pattern it needs is found exactly once, and archives in newmods, which crashed Enhanced, are ignored.
+
+diff --git a/src/gtav/rage/fiDevice.cpp b/src/gtav/rage/fiDevice.cpp
+index 17db3f7..413dda9 100644
+--- a/src/gtav/rage/fiDevice.cpp
++++ b/src/gtav/rage/fiDevice.cpp
+@@ -128,8 +128,26 @@ uint64_t rage::fiDeviceLocal::GetFileTime(const char* fileName)
+ 	return filetime;
+ }
+ 
++// Local safety addition: Enhanced opens archives through fiDevice methods this
++// legacy-layout class does not match (an archive open here reached SafeRead with
++// a foreign handle and crashed GTA at startup on 1.0.1158.13). Loose files such
++// as dlclist.xml read correctly, so newmods keeps serving those; archives are
++// reported absent and must go in the mods folder, which uses the game's own
++// device code.
++static bool IsArchivePath(const char* fileName)
++{
++	size_t length = fileName ? strlen(fileName) : 0;
++	return length >= 4 && _stricmp(fileName + length - 4, ".rpf") == 0;
++}
++
+ uint32_t rage::fiDeviceLocal::GetAttributes(const char* fileName)
+ {
++	if (IsEnhanced() && IsArchivePath(fileName))
++	{
++		if (::GetFileAttributesA(ToFullPath(fileName).c_str()) != INVALID_FILE_ATTRIBUTES)
++			logger::write("device", "[%s] %s ignored: on Enhanced, archives belong in the mods folder", __FUNCTION__, fileName);
++		return INVALID_FILE_ATTRIBUTES;
++	}
+ 	uint32_t attributes = ::GetFileAttributesA(ToFullPath(fileName).c_str());
+ 	if (attributes != INVALID_FILE_ATTRIBUTES)
+ 		logger::write("device", "[%s] %s", __FUNCTION__, fileName);
+diff --git a/src/hooks/FileReadHooks.cpp b/src/hooks/FileReadHooks.cpp
+index 3888ecb..65aaa90 100644
+--- a/src/hooks/FileReadHooks.cpp
++++ b/src/hooks/FileReadHooks.cpp
+@@ -34,6 +34,10 @@ static bool TryModsPath(const char* path, std::string& outModsPath)
+         std::unique_lock lock(g_modsCacheMutex);
+         g_modsCache[outModsPath] = exists ? EXISTS : NOT_EXISTS;
+     }
++    // Local addition: report each redirect once (results are cached), so a
++    // release build shows which mods-folder files the game actually used.
++    if (exists)
++        logger::write("mods", "[%s] /%s served from /%s", __FUNCTION__, path, outModsPath.c_str());
+     return exists;
+ }
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index c831225..efc9ab9 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2,12 +2,56 @@
+ 
+ static bool bInited = false;
+ void (*origGetSystemTimeAsFileTime)(LPFILETIME lpSystemTimeAsFileTime);
++
++// Local safety addition: every Enhanced pattern used below and by the hook
++// files must match exactly once before anything is patched. A missing pattern
++// would otherwise resolve to address 0 and crash the game during startup.
++static bool EnhancedPatternsUsable()
++{
++	static const char* patterns[] = {
++		"e8 ? ? ? ? 48 8d 0d ? ? ? ? 48 8d 15 ? ? ? ? 48 8d 35",
++		"41 56 56 57 53 48 81 ec ? ? ? ? 4c 89 c7 66 c7 ? ? ? ? ? 4c 8d 74 24",
++		"66 c7 01 ? ? 29 d9 d1 e9 66 89 4c 24 ? 31 ff 4c 8d 44 ? ? 48 89 d9 31 d2 ff 15 ? ? ? ? 85 c0",
++		"66 c7 01 ? ? 29 d9 d1 e9 66 89 4c 24 ? 31 ff 4c 8d 44 24 ? 48 89 d9 31 d2 ff 15 ? ? ? ? 8b 4c 24",
++		"41 56 56 57 53 48 81 ec ? ? ? ? 66 c7 ? ? ? ? ? 4c 8d 74 24",
++		"41 57 41 56 56 57 53 48 81 ec 60 02 00 00 48 89 d3 48 89 cf",
++		"66 c7 01 00 00 29 d9 d1 e9 66 89 4c 24 70 4c 8d 44 24 48 48 89 d9 31 d2 ff 15 ? ? ? ? 85 c0 74 14 8b 44 24 64 8b 4c 24 68 48 c1 e0 20 48 09 c1 48 89 4c 24 38",
++		"66 c7 01 00 00 29 d9 d1 e9 66 89 4c 24 70 4c 8d 44 24 48 48 89 d9 31 d2 ff 15 ? ? ? ? 85 c0 74 0a 48 8b 44 24 5c 48 89 44 24 38",
++		"56 57 53 48 81 ec 60 02 00 00 48 89 d7 48 89 ce c7 44 24 3c ff ff ff ff 48 89 d1 ba 3a 00 00 00",
++		"e8 ? ? ? ? 80 7c 24 2e ? 74 ? 48 8b 56",
++		"e8 ? ? ? ? 8b 46 ? 85 c0 74 ? b9",
++		"e8 ? ? ? ? 48 8b 46 ? 66 c7 00 00 ? eb",
++		"e8 ? ? ? ? 48 8b 46 ? 8b 4c 24 ? 48 8d 14 08",
++		"c6 86 ? ? ? ? ? 48 89 f1 4c 89 fa 45 89 f0 45 31 c9",
++		"41 57 41 56 41 55 41 54 56 57 55 53 48 81 ec ? ? ? ? 89 d6 49 89 ce",
++		"e8 ? ? ? ? 48 8d 05 ? ? ? ? 66 c7 44 58 02 00 00 66 89 3d",
++		"41 57 41 56 41 55 41 54 56 57 55 53 48 81 ec ? ? ? ? 45 89 cd 45 89 c6 49 89 d7 48 89 ce 8b 05",
++	};
++	bool usable = true;
++	for (auto pattern : patterns)
++	{
++		auto matches = memory::count(pattern);
++		if (matches != 1)
++		{
++			logger::write("info", " !! Pattern %s matched %d times", pattern, (int)matches);
++			usable = false;
++		}
++	}
++	return usable;
++}
+ void HookGetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
+ {
+ 	if (!bInited)
+ 	{
+ 		bInited = true;
+ 
++		if (IsEnhanced() && !EnhancedPatternsUsable())
++		{
++			logger::write("info", " RageOpenV disabled: this game build does not match its patterns; nothing was patched");
++			origGetSystemTimeAsFileTime(lpSystemTimeAsFileTime);
++			return;
++		}
++
+ 		// Don't hide the console
+ 		if (IsEnhanced()) {
+ 			auto addr = memory::scan("ff 15 ? ? ? ? 48 85 c0 74 ? 48 89 c1 31 d2", true);
+diff --git a/src/utils/memory.h b/src/utils/memory.h
+index bfc3af7..ce7bf8c 100644
+--- a/src/utils/memory.h
++++ b/src/utils/memory.h
+@@ -253,6 +253,50 @@ public:
+ 		return true;
+ 	}
+ 
++	// Local safety addition: number of matches in the main module, stopping
++	// at `limit`, so callers can require a unique match before patching.
++	static size_t count(const char* signature, size_t limit = 2)
++	{
++		std::vector<int> bytes;
++		for (const char* current = signature; *current;)
++		{
++			if (*current == ' ') { ++current; continue; }
++			if (*current == '?')
++			{
++				++current;
++				if (*current == '?') ++current;
++				bytes.push_back(-1);
++				continue;
++			}
++			char* end = nullptr;
++			bytes.push_back(static_cast<int>(strtoul(current, &end, 16)));
++			current = end;
++		}
++		auto moduleBase = base();
++		auto dosHeader = (PIMAGE_DOS_HEADER)moduleBase;
++		auto ntHeaders = (PIMAGE_NT_HEADERS)((std::uint8_t*)moduleBase + dosHeader->e_lfanew);
++		auto image = reinterpret_cast<std::uint8_t*>(moduleBase);
++		auto section = IMAGE_FIRST_SECTION(ntHeaders);
++		size_t found = 0;
++		// Only executable sections: some image sections carry no read access.
++		for (WORD s = 0; s < ntHeaders->FileHeader.NumberOfSections && found < limit; ++s, ++section)
++		{
++			if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
++			auto start = image + section->VirtualAddress;
++			size_t size = section->Misc.VirtualSize;
++			for (size_t i = 0; i + bytes.size() <= size && found < limit; ++i)
++			{
++				bool match = true;
++				for (size_t j = 0; j < bytes.size(); ++j)
++				{
++					if (bytes[j] != -1 && start[i + j] != bytes[j]) { match = false; break; }
++				}
++				if (match) ++found;
++			}
++		}
++		return found;
++	}
++
+ 	static memory scan(const char* signature, bool ignoreFail = false)
+ 	{
+ 		static auto pattern_to_byte = [](const char* pattern) {

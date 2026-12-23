@@ -1,0 +1,916 @@
+diff --git a/crates/tf-bevy/src/actor.rs b/crates/tf-bevy/src/actor.rs
+index e7dcd59..54fab31 100644
+--- a/crates/tf-bevy/src/actor.rs
++++ b/crates/tf-bevy/src/actor.rs
+@@ -97,6 +97,11 @@ pub struct Control {
+     pub toggle: bool,
+     /// This tick's shots on host targets (host.rs): (body id, impact name, damage, source).
+     pub host_shots: Vec<(u32, String, f32, Vec3)>,
++    /// The player's own shots of this tick, for the host.
++    pub host_fired: Vec<super::host::Fired>,
++    pub host_blasts: Vec<super::host::Blast>,
++    /// The host drives the car: its own engine is heard, not this one.
++    pub host_drives: bool,
+     pub position: Vec3,
+     pub motion: tf_core::locomotion::GroundMotion,
+     pub heading: f32,
+@@ -872,6 +877,30 @@ impl Control {
+     pub fn scale_factor(&self) -> f32 {
+         self.scale
+     }
++    /// For a host that drives the vehicle form itself: the ground car on `ground` (the point under it), turned
++    /// (identity = facing +Z, upright) and moving at `velocity`. False when he is not a ground car.
++    pub fn carry_vehicle(&mut self, ground: Vec3, rotation: Quat, velocity: Vec3) -> bool {
++        if self.phase != "vehicle" { return false }
++        let (Some(mut sim), Some(world)) = (self.car.take(), self.car_world.clone()) else { return false };
++        let mirror = super::driving::mirror;
++        // The reset finds the height of the resting body over its ground.
++        let ahead = rotation * Vec3::Z;
++        let level = super::driving::spawn_root(ground, ahead.x.atan2(ahead.z), 0.0);
++        sim.upright_reset::<tf_core::car::F24>(world.as_ref(), &level);
++        let rest = (sim.car.root[13] - level[13]).clamp(0.0, 1.5);
++        let (up, forward) = (mirror(rotation * Vec3::Y), mirror(ahead));
++        let right = up.cross(forward);
++        let p = mirror(ground) + up * rest;
++        let root = [right.x, right.y, right.z, 0.0, up.x, up.y, up.z, 0.0, forward.x, forward.y, forward.z, 0.0, p.x, p.y, p.z, 1.0];
++        sim.car.carry(&root, mirror(velocity).to_array());
++        let (turn, origin, heading) = super::driving::model_placement(&sim, self.vehicle_offset);
++        self.position = origin;
++        self.heading = heading;
++        self.car_rotation = Some(turn);
++        self.car = Some(sim);
++        self.host_drives = true;
++        true
++    }
+     pub fn jump_dump(&self) -> serde_json::Value {
+         let s = &self.jump_stats;
+         serde_json::json!({
+@@ -1927,7 +1956,7 @@ pub fn control(
+             let has = preview.entries.iter().any(|e| e.group.eq_ignore_ascii_case("vehicleland"));
+             if has {
+                 if state.car.as_ref().is_some_and(|sim| sim.car.airborne > 0.5 && !(sim.contact_speeds.sum > 0.1)) {
+-                    waiting_to_land = true;
++                    // GTA Transformers: the original would hold its end pose until touchdown. Here he is a car at once, in the air too.
+                 } else {
+                     // No early return: the car takes its step on this tick too.
+                     let mut stats = std::mem::take(&mut state.jump_stats);
+@@ -1971,6 +2000,10 @@ pub fn control(
+             }
+             return Ok(());
+         }
++        // GTA Transformers: he is all robot here, so the key ends the fall or skid and is answered below.
++        if state.phase == "transform_land" && keys.just_pressed(KeyCode::KeyT) && state.can_transform {
++            state.phase = "robot".into();
++        }
+         if state.phase == "transform_land" {
+             let (v, airborne) = state.mover.map_or((Vec3::ZERO, false), |m| (m.velocity, !m.support.supported));
+             let body2 = state.mover.map_or(0.0, |m| m.body_velocity.length_squared());
+@@ -2549,7 +2582,8 @@ pub fn control(
+             && (keys.just_pressed(KeyCode::KeyT) || forced_transform)
+             && state.can_transform
+             && !state.holding
+-            && (state.phase == "robot" || state.phase == "vehicle")
++            // GTA Transformers: the original waits for the ground; here he changes in a jump or a fall too.
++            && matches!(state.phase.as_str(), "robot" | "vehicle" | "jump" | "fall")
+         {
+             // The press only enters state 6 (sub 1 / 5): the robot's mover runs once more with a zero target, the
+             // vehicle steps once more; the bodies change on the next tick (live suburbs1, 14 of 14 both ways).
+@@ -2559,7 +2593,14 @@ pub fn control(
+                 (_, Some((_, air))) => air.position,
+                 _ => Vec3::ZERO,
+             });
+-            if state.phase == "robot" {
++            if state.phase != "vehicle" {
++                if matches!(state.phase.as_str(), "jump" | "fall") {
++                    // As a climb leaves a jump.
++                    let definition = state.jump_definition;
++                    if let Some(j) = state.jump.as_mut() {
++                        j.leave(&definition);
++                    }
++                }
+                 state.phase = "transform_start".into();
+                 state.strafe = None;
+                 state.motion = default();
+diff --git a/crates/tf-bevy/src/audio.rs b/crates/tf-bevy/src/audio.rs
+index ee85600..f051fdf 100644
+--- a/crates/tf-bevy/src/audio.rs
++++ b/crates/tf-bevy/src/audio.rs
+@@ -20,6 +20,16 @@ use std::sync::Arc;
+ /// LISTENEROFFSET default ([0x6bed30]).
+ pub const LISTENER_OFFSET: f32 = 5.0;
+ 
++/// The host's volume, 0 to 1, for everything that sounds. While it is 0 nothing new begins that would be heard later.
++static MASTER: AtomicU32 = AtomicU32::new(0x3f80_0000);
++
++pub fn set_volume(volume: f32) {
++    MASTER.store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
++}
++pub fn volume() -> f32 {
++    f32::from_bits(MASTER.load(Ordering::Relaxed))
++}
++
+ /// Per-voice stereo gains (left, right), shared with the playing decoder.
+ #[derive(Debug, Default)]
+ pub struct PanGains {
+@@ -58,6 +68,8 @@ pub struct PcmDecoder {
+     channels: ChannelCount,
+     rate: SampleRate,
+     pan: Option<Arc<PanGains>>,
++    /// The host's volume as heard: it follows the wanted one within a few milliseconds, so that nothing clicks.
++    master: f32,
+ }
+ 
+ /// Output tap (AUD-5): samples the audio device's mixer pulled from every voice (muted sinks are still pulled, at
+@@ -75,7 +87,8 @@ pub fn output_tap() -> (u64, f32) {
+ impl Iterator for PcmDecoder {
+     type Item = bevy::audio::Sample;
+     fn next(&mut self) -> Option<Self::Item> {
+-        let v = self.next_sample();
++        self.master += (volume() - self.master) * 0.002;
++        let v = self.next_sample().map(|x| x * self.master);
+         if let Some(x) = v {
+             use std::sync::atomic::Ordering::Relaxed;
+             OUTPUT_PULLED.fetch_add(1, Relaxed);
+@@ -145,6 +158,7 @@ impl Decodable for Pcm {
+             channels: ChannelCount::new(out).unwrap(),
+             rate: SampleRate::new(self.rate.max(1)).unwrap(),
+             pan: self.pan.clone(),
++            master: volume(),
+         }
+     }
+ }
+@@ -501,7 +515,15 @@ pub fn update(
+             requests.extend(part.preview.sound_events.iter().map(|n| (n.clone(), control.position, 1.0)));
+         }
+     }
+-    let loop_requests = std::mem::take(&mut control.loops_wanted);
++    let mut loop_requests = std::mem::take(&mut control.loops_wanted);
++    if control.host_drives && control.car.is_some() {
++        loop_requests.retain(|r| r.emitter != "vehicle");
++    }
++    let silent = volume() <= 0.0;
++    if silent {
++        requests.clear();
++        loop_requests.clear();
++    }
+     let now = time.elapsed_secs();
+     let dt = time.delta_secs();
+     let quirk = std::env::var("TF_AUDIO_RATE_QUIRK").map_or(true, |v| v != "0");
+diff --git a/crates/tf-bevy/src/character.rs b/crates/tf-bevy/src/character.rs
+index 4d4a2f0..3fbd179 100644
+--- a/crates/tf-bevy/src/character.rs
++++ b/crates/tf-bevy/src/character.rs
+@@ -172,6 +172,18 @@ pub struct SharedTextureCache {
+     /// Built in the background at startup (a scan of every model in both archives, seconds):
+     /// a first transform must not stall on it.
+     task: Option<bevy::tasks::Task<Result<tf_source::textures::SharedTextures, String>>>,
++    /// Every model already loaded, by path: a change of form swaps two models back and forth and must not read them again.
++    kept: std::collections::HashMap<String, Kept>,
++}
++/// What never changes about a loaded model. Its handles are not listed in `Preview`, which removes what it lists.
++#[derive(Default)]
++struct Kept {
++    model: Option<std::sync::Arc<tf_formats::nu20::Model>>,
++    /// Texture by texture: its picture, its cube, its bytes.
++    textures: Vec<(Option<Handle<Image>>, Option<Handle<Image>>, Option<std::sync::Arc<Vec<u8>>>)>,
++    linear: std::collections::BTreeMap<usize, Handle<Image>>,
++    variants: std::collections::BTreeMap<(usize, u8, u8), Handle<Image>>,
++    meshes: std::collections::BTreeMap<usize, Handle<Mesh>>,
+ }
+ 
+ impl SharedTextureCache {
+@@ -393,8 +405,16 @@ pub fn spawn_model(
+     attach_to: Option<Entity>,
+ ) -> Result<(), String> {
+         let path = model_path(c)?;
+-        let bytes = source.0.read(&path).map_err(|e| format!("{e:#}"))?;
+-        let model = tf_formats::nu20::parse(&bytes)?;
++        // Taken out while in use; a model that fails to load is not put back.
++        let mut kept = shared.kept.remove(&path).unwrap_or_default();
++        let model = match kept.model.take() {
++            Some(model) => model,
++            None => {
++                let bytes = source.0.read(&path).map_err(|e| format!("{e:#}"))?;
++                std::sync::Arc::new(tf_formats::nu20::parse(&bytes)?)
++            }
++        };
++        kept.model = Some(model.clone());
+         preview.path = path;
+         preview.bones = model.bones.len();
+         preview.bind_affines = model
+@@ -567,9 +587,18 @@ pub fn spawn_model(
+         );
+         preview.inverse_handles.push(inverse.clone());
+         let mut textures = Vec::new();
+-        let mut texture_bytes: Vec<Option<Vec<u8>>> = Vec::new();
++        let mut texture_bytes: Vec<Option<std::sync::Arc<Vec<u8>>>> = Vec::new();
+         let mut cubes = std::collections::BTreeMap::new();
+         for (texture_index, texture) in model.textures.iter().enumerate() {
++            if let Some((picture, cube, bytes)) = kept.textures.get(texture_index) {
++                preview.textures += usize::from(picture.is_some());
++                if let Some(cube) = cube {
++                    cubes.insert(texture_index, cube.clone());
++                }
++                textures.push(picture.clone());
++                texture_bytes.push(bytes.clone());
++                continue;
++            }
+             let referenced = model.materials.iter().any(|m| {
+                 let s = &m.shading;
+                 [m.base_texture, s.layer1_texture, s.specular_texture, s.normal_texture, s.cube_texture]
+@@ -612,7 +641,6 @@ pub fn spawn_model(
+                     )
+                     .map_err(|e| format!("Cube DDS image: {e}"))?;
+                     let handle = images.add(image);
+-                    preview.image_handles.push(handle.clone());
+                     cubes.insert(texture_index, handle);
+                     None
+                 } else {
+@@ -630,19 +658,20 @@ pub fn spawn_model(
+                     )
+                     .map_err(|e| format!("DDS image: {e}"))?;
+                     let handle = images.add(image);
+-                    preview.image_handles.push(handle.clone());
+                     preview.textures += 1;
+                     Some(handle)
+                 }
+             } else {
+                 None
+             };
++            let bytes = texture.dds.clone().or(resolved).map(std::sync::Arc::new);
++            kept.textures.push((handle.clone(), cubes.get(&texture_index).cloned(), bytes.clone()));
+             textures.push(handle);
+-            texture_bytes.push(texture.dds.clone().or(resolved));
++            texture_bytes.push(bytes);
+         }
+         // Normal and reflectivity maps hold data, not colour: decode those slots linearly.
+-        let mut linear = std::collections::BTreeMap::new();
+-        let mut linear_texture = |index: usize, images: &mut Assets<Image>, preview: &mut Preview| -> Result<Option<Handle<Image>>, String> {
++        let linear = &mut kept.linear;
++        let mut linear_texture = |index: usize, images: &mut Assets<Image>| -> Result<Option<Handle<Image>>, String> {
+             if let Some(handle) = linear.get(&index) {
+                 return Ok(Some(Handle::clone(handle)));
+             }
+@@ -663,13 +692,12 @@ pub fn spawn_model(
+             )
+             .map_err(|e| format!("Linear DDS image: {e}"))?;
+             let handle = images.add(image);
+-            preview.image_handles.push(handle.clone());
+             linear.insert(index, handle.clone());
+             Ok(Some(handle))
+         };
+         let mut material_handles = Vec::new();
+         let mut native_fallback = None;
+-        let mut sampler_variants = std::collections::BTreeMap::new();
++        let sampler_variants = &mut kept.variants;
+         for (material_index, material) in model.materials.iter().enumerate() {
+             let mut image = material
+                 .base_texture
+@@ -699,7 +727,6 @@ pub fn spawn_model(
+                             ..ImageSamplerDescriptor::linear()
+                         });
+                         let handle = images.add(variant);
+-                        preview.image_handles.push(handle.clone());
+                         sampler_variants.insert(modes, handle.clone());
+                         image = Some(handle);
+                     }
+@@ -777,11 +804,11 @@ pub fn spawn_model(
+             let shading = &material.shading;
+             let layer1 = shading.layer1_texture.and_then(|i| textures.get(i).cloned().flatten());
+             let specular = match shading.specular_texture {
+-                Some(i) => linear_texture(i, images, preview)?,
++                Some(i) => linear_texture(i, images)?,
+                 None => None,
+             };
+             let normal = match shading.normal_texture {
+-                Some(i) => linear_texture(i, images, preview)?,
++                Some(i) => linear_texture(i, images)?,
+                 None => None,
+             };
+             let env = shading.cube_texture.and_then(|i| cubes.get(&i).cloned());
+@@ -837,82 +864,87 @@ pub fn spawn_model(
+             if overwritten.contains(&mesh_index) {
+                 continue;
+             }
+-            // Full affine bone/world matrices are published after Bevy propagation.
+-            let baked_matrix = None::<Mat4>;
+-            if baked_matrix.is_some_and(|m| !m.is_finite() || m.determinant() == 0.0) {
+-                return Err("Cannot bake a singular rigid bind matrix".into());
+-            }
+-            let mut indices = source_mesh.indices.clone();
+-            for tri in indices.chunks_exact_mut(3) {
+-                tri.swap(1, 2);
+-            }
+-            let mut mesh = Mesh::new(
+-                PrimitiveTopology::TriangleList,
+-                RenderAssetUsages::RENDER_WORLD,
+-            )
+-            .with_inserted_attribute(
+-                Mesh::ATTRIBUTE_POSITION,
+-                source_mesh
+-                    .positions
+-                    .iter()
+-                    .copied()
+-                    .map(|p| {
+-                        point(
+-                            baked_matrix
+-                                .map_or(p, |m| m.transform_point3(Vec3::from_array(p)).to_array()),
+-                        )
+-                    })
+-                    .collect::<Vec<_>>(),
+-            )
+-            .with_inserted_attribute(
+-                Mesh::ATTRIBUTE_NORMAL,
+-                source_mesh
+-                    .normals
+-                    .iter()
+-                    .copied()
+-                    .map(|n| {
+-                        point(baked_matrix.map_or(n, |m| {
+-                            m.inverse()
+-                                .transpose()
+-                                .transform_vector3(Vec3::from_array(n))
+-                                .normalize_or_zero()
+-                                .to_array()
+-                        }))
+-                    })
+-                    .collect::<Vec<_>>(),
+-            )
+-            .with_inserted_indices(Indices::U32(indices));
+-            if !source_mesh.uvs.is_empty() {
+-                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, source_mesh.uvs.clone());
+-            }
+-            // Native tangent T0 = -(packed); the shader applies bitangentFlip per material.
+-            if source_mesh.tangents.len() == source_mesh.positions.len() {
+-                mesh.insert_attribute(
+-                    Mesh::ATTRIBUTE_TANGENT,
++            let skinned = source_mesh.rigid_bone.is_none() && !source_mesh.joints.is_empty();
++            let handle = if let Some(handle) = kept.meshes.get(&mesh_index) {
++                handle.clone()
++            } else {
++                // Full affine bone/world matrices are published after Bevy propagation.
++                let baked_matrix = None::<Mat4>;
++                if baked_matrix.is_some_and(|m| !m.is_finite() || m.determinant() == 0.0) {
++                    return Err("Cannot bake a singular rigid bind matrix".into());
++                }
++                let mut indices = source_mesh.indices.clone();
++                for tri in indices.chunks_exact_mut(3) {
++                    tri.swap(1, 2);
++                }
++                let mut mesh = Mesh::new(
++                    PrimitiveTopology::TriangleList,
++                    RenderAssetUsages::RENDER_WORLD,
++                )
++                .with_inserted_attribute(
++                    Mesh::ATTRIBUTE_POSITION,
+                     source_mesh
+-                        .tangents
++                        .positions
+                         .iter()
+-                        .map(|t| {
+-                            let v = point([-t[0], -t[1], -t[2]]);
+-                            [v[0], v[1], v[2], 1.0]
++                        .copied()
++                        .map(|p| {
++                            point(
++                                baked_matrix
++                                    .map_or(p, |m| m.transform_point3(Vec3::from_array(p)).to_array()),
++                            )
+                         })
+                         .collect::<Vec<_>>(),
+-                );
+-            }
+-            // Native vertex colour multiplies without the console x2 (COLOR_FACTOR 1.0).
+-            if source_mesh.colors.len() == source_mesh.positions.len() {
+-                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, source_mesh.colors.clone());
+-            }
+-            let skinned = source_mesh.rigid_bone.is_none() && !source_mesh.joints.is_empty();
+-            if skinned {
+-                mesh.insert_attribute(
+-                    Mesh::ATTRIBUTE_JOINT_INDEX,
+-                    VertexAttributeValues::Uint16x4(source_mesh.joints.clone()),
+-                );
+-                mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, source_mesh.weights.clone());
+-            }
+-            let handle = meshes.add(mesh);
+-            preview.mesh_handles.push(handle.clone());
++                )
++                .with_inserted_attribute(
++                    Mesh::ATTRIBUTE_NORMAL,
++                    source_mesh
++                        .normals
++                        .iter()
++                        .copied()
++                        .map(|n| {
++                            point(baked_matrix.map_or(n, |m| {
++                                m.inverse()
++                                    .transpose()
++                                    .transform_vector3(Vec3::from_array(n))
++                                    .normalize_or_zero()
++                                    .to_array()
++                            }))
++                        })
++                        .collect::<Vec<_>>(),
++                )
++                .with_inserted_indices(Indices::U32(indices));
++                if !source_mesh.uvs.is_empty() {
++                    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, source_mesh.uvs.clone());
++                }
++                // Native tangent T0 = -(packed); the shader applies bitangentFlip per material.
++                if source_mesh.tangents.len() == source_mesh.positions.len() {
++                    mesh.insert_attribute(
++                        Mesh::ATTRIBUTE_TANGENT,
++                        source_mesh
++                            .tangents
++                            .iter()
++                            .map(|t| {
++                                let v = point([-t[0], -t[1], -t[2]]);
++                                [v[0], v[1], v[2], 1.0]
++                            })
++                            .collect::<Vec<_>>(),
++                    );
++                }
++                // Native vertex colour multiplies without the console x2 (COLOR_FACTOR 1.0).
++                if source_mesh.colors.len() == source_mesh.positions.len() {
++                    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, source_mesh.colors.clone());
++                }
++                if skinned {
++                    mesh.insert_attribute(
++                        Mesh::ATTRIBUTE_JOINT_INDEX,
++                        VertexAttributeValues::Uint16x4(source_mesh.joints.clone()),
++                    );
++                    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, source_mesh.weights.clone());
++                }
++                let handle = meshes.add(mesh);
++                kept.meshes.insert(mesh_index, handle.clone());
++                handle
++            };
+             let material = source_mesh
+                 .material_index
+                 .and_then(|i| material_handles.get(i).cloned())
+@@ -937,6 +969,7 @@ pub fn spawn_model(
+             preview.meshes += 1;
+             preview.triangles += source_mesh.indices.len() / 3;
+         }
++        shared.kept.insert(preview.path.clone(), kept);
+         if preview.meshes == 0 {
+             return Err("Model contained no drawable mesh".into());
+         }
+diff --git a/crates/tf-bevy/src/host.rs b/crates/tf-bevy/src/host.rs
+index 39f1b07..1b61396 100644
+--- a/crates/tf-bevy/src/host.rs
++++ b/crates/tf-bevy/src/host.rs
+@@ -91,6 +91,35 @@ pub struct Hit {
+     pub from: Vec3,
+ }
+ 
++/// The player fired: a host can fly the shot through its own world.
++#[derive(Debug, Clone, PartialEq)]
++pub struct Fired {
++    pub slot: u8,
++    pub weapon: String,
++    pub muzzle: Vec3,
++    pub direction: Vec3,
++}
++
++/// One of the player's shots has gone off.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Blast {
++    pub slot: u8,
++    pub at: Vec3,
++    /// How far its force reaches, in the original's units.
++    pub radius: f32,
++}
++
++/// Whom the host keeps the player's aim and fists on, by its own rules instead of the original's lock-on.
++#[derive(Debug, Clone, Copy, Default, PartialEq)]
++pub struct Focus {
++    /// The original's own lock-on is off.
++    pub on: bool,
++    /// The point he aims at and turns to while he keeps his aim on someone.
++    pub lock: Option<Vec3>,
++    /// The one his blows go for.
++    pub strike: Option<Vec3>,
++}
++
+ /// The host's side of a tick.
+ #[derive(Resource, Default)]
+ pub struct Host {
+@@ -99,6 +128,15 @@ pub struct Host {
+     pub hits: Vec<Hit>,
+     /// The host draws with its own camera: the stick and the free aim follow it.
+     pub camera: Option<Transform>,
++    /// What the host's crosshair is on (its own ray, through its own world and creatures); None: the original's ray.
++    pub aim: Option<Vec3>,
++    /// Something of the host's stands at `aim`: a shot at it ends there.
++    pub aim_solid: bool,
++    pub focus: Focus,
++    /// Where shots of the player went off since the host last took them.
++    pub blasts: Vec<Blast>,
++    /// Shots the player fired since the host last took them.
++    pub shots: Vec<Fired>,
+     histories: BTreeMap<u32, HitHistory>,
+ }
+ 
+@@ -190,6 +228,8 @@ pub(crate) fn nearest_target(host: &Host, from: Vec3) -> Option<Vec3> {
+ /// tests the AI actors get (`actors::deliver`): one hit per attack serial, area blows by the closest point.
+ pub fn deliver(mut host: ResMut<Host>, combat: Res<Combat>, mut control: ResMut<Control>) {
+     let host = &mut *host;
++    host.shots.append(&mut control.host_fired);
++    host.blasts.append(&mut control.host_blasts);
+     let live: Vec<u32> = host.targets.iter().map(|t| t.id).collect();
+     host.histories.retain(|id, _| live.contains(id));
+     for t in &host.targets {
+diff --git a/crates/tf-bevy/src/lock.rs b/crates/tf-bevy/src/lock.rs
+index 84130aa..55c7e91 100644
+--- a/crates/tf-bevy/src/lock.rs
++++ b/crates/tf-bevy/src/lock.rs
+@@ -173,7 +173,10 @@ pub fn update(
+         let held = pad.as_deref().map_or(0, |p| p.held);
+         let press = pad.as_deref().map_or(0, |p| p.press);
+         use super::pad::bit;
+-        if !vehicle && (held & bit::L1 != 0 || mouse.pressed(MouseButton::Middle)) {
++        let focus = host_game.focus;
++        if focus.on && !vehicle {
++            lock.t.latch = false;
++        } else if !vehicle && (held & bit::L1 != 0 || mouse.pressed(MouseButton::Middle)) {
+             lock.t.latch(0.07);
+         } else if vehicle && !air && held & (bit::R2 | bit::R1) != 0 {
+             lock.t.latch(0.065);
+@@ -256,11 +259,14 @@ pub fn update(
+         // [Observed 0x4afe20..0x4afe61]: the vehicle rig (arg14 = 1, ground and air) never runs it, so in vehicle form
+         // A+0x548 keeps its last robot-form record and the reticle follows the weapon slot alone [Observed live,
+         // batch 14: A+0x548 unchanged for 32 s in the car while W+0x40 locked a drone and drove the reticle].
+-        let locked = !vehicle && lock.t.update(&host, &args);
++        let locked = !vehicle && !focus.on && lock.t.update(&host, &args);
+         if locked {
+             lock.force_drop = false;
+         }
+         // Weapon aim 0x422780: the lock target, else the reticle ray hit.
++        if host_game.aim.is_some() && !vehicle {
++            lock.aim_hit = host_game.aim;
++        }
+         let ray_hit = lock.aim_hit.unwrap_or(player + Vec3::Y * 2.0);
+         control.aim_point = Some(lock.t.aim_point(&host, ray_hit));
+         control.lock_target = lock.t.lock.filter(|r| r.locked).and_then(|r| host.entity_position(r.entity));
+@@ -268,6 +274,13 @@ pub fn update(
+         control.lock_record = lock.t.lock.and_then(|r| host.entity_position(r.entity).map(|p| (r.entity, p)));
+         // Melee homing lock path: the latched lock target's position.
+         control.melee_lock = lock.t.lock.filter(|_| lock.t.latch && !vehicle).and_then(|r| host.entity_position(r.entity));
++        if focus.on && !vehicle {
++            control.aim_point = Some(focus.lock.unwrap_or(ray_hit));
++            control.lock_target = focus.lock;
++            control.lock_latched = focus.lock.is_some();
++            control.lock_record = None;
++            control.melee_lock = focus.strike.or(focus.lock);
++        }
+         // Camera lock turn ramp: restarts on a new id, grows by dt while < 1; a release keeps the id, so a same-id
+         // re-lock turns at once [EMU, CAM-5 more lock_target_side frame 270].
+         let id = lock.t.lock.filter(|_| lock.t.latch && !vehicle).map(|rec| rec.id);
+@@ -281,7 +294,7 @@ pub fn update(
+             let start = (origin - (player + Vec3::Y * (0.8 * body_height(&control)))).length() + 7.5;
+             let from = origin + d * start;
+             let hit = super::actors::course_ray_distance(from, d, 200.0).map_or(from + d * 200.0, |t| from + d * t);
+-            lock.aim_hit = Some(hit);
++            lock.aim_hit = Some(host_game.aim.filter(|_| !vehicle).unwrap_or(hit));
+         }
+     }
+     // Targeting tick 0x487d60 and the reticle process / glide every frame.
+diff --git a/crates/tf-bevy/src/session.rs b/crates/tf-bevy/src/session.rs
+index c9ffd9a..f04cdc2 100644
+--- a/crates/tf-bevy/src/session.rs
++++ b/crates/tf-bevy/src/session.rs
+@@ -361,6 +361,39 @@ impl Session {
+         Ok(())
+     }
+ 
++    /// What the host's crosshair is on, until the next call (None: the original's own ray), and whether shots end there.
++    pub fn set_aim(&mut self, at: Option<Vec3>, solid: bool) {
++        let mut host = self.app.world_mut().resource_mut::<Host>();
++        (host.aim, host.aim_solid) = (at, solid);
++    }
++
++    /// The host decides whom he aims at and strikes, until the next call.
++    pub fn set_focus(&mut self, focus: host::Focus) {
++        self.app.world_mut().resource_mut::<Host>().focus = focus;
++    }
++
++    /// Where the player's shots went off since the last call.
++    pub fn take_blasts(&mut self) -> Vec<host::Blast> {
++        std::mem::take(&mut self.app.world_mut().resource_mut::<Host>().blasts)
++    }
++
++    /// Everything the session has asked to be heard, for checks.
++    pub fn sounds(&self) -> serde_json::Value {
++        self.app.world().resource::<crate::audio::Sound>().dump()
++    }
++
++    /// Gives the player health back, up to the full.
++    pub fn heal(&mut self, amount: f32) {
++        if let Some(v) = self.app.world_mut().resource_mut::<Control>().victim.as_mut().filter(|v| !v.dead) {
++            v.health = (v.health + amount.max(0.0)).min(v.max_health);
++        }
++    }
++
++    /// The player's shots since the last call.
++    pub fn take_shots(&mut self) -> Vec<host::Fired> {
++        std::mem::take(&mut self.app.world_mut().resource_mut::<Host>().shots)
++    }
++
+     /// An AI Transformer with the original's fighting script. Returns its index.
+     pub fn spawn_ai(&mut self, name: &str, position: Vec3) -> anyhow::Result<usize> {
+         actors::spawn_at(self.app.world_mut(), name, position).map_err(anyhow::Error::msg)
+diff --git a/crates/tf-bevy/src/shooting.rs b/crates/tf-bevy/src/shooting.rs
+index 36f3b6d..24dd591 100644
+--- a/crates/tf-bevy/src/shooting.rs
++++ b/crates/tf-bevy/src/shooting.rs
+@@ -286,6 +286,9 @@ struct LabHost<'a> {
+     /// The host game's targets (host.rs), the player's shots only: body id, covering spheres, record.
+     hosts: Vec<(u32, Vec<(Vec3, f32)>, Damageable)>,
+     stats: &'a mut Stats,
++    /// Where the host's crosshair ends on something solid.
++    /// Where shots end, and how far beside it they may pass: the scatter of a weapon grows with the distance.
++    stop: Option<(Vec3, f32)>,
+ }
+ 
+ /// Lab id of the lab NPC body (a creature: damage goes through its damage handler).
+@@ -347,6 +350,16 @@ pub fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<(f32, Vec3
+ 
+ impl LabHost<'_> {
+     fn level(&self, origin: Vec3, dir: Vec3, length: f32) -> Option<SegmentHit> {
++        // What the host's crosshair is on may be nothing this world knows of.
++        let mut length = length;
++        let mut stop = None;
++        if let Some((p, wide)) = self.stop {
++            let d = (p - origin).dot(dir);
++            if d > 0.0 && d <= length && (origin + dir * d).distance(p) < wide {
++                length = d;
++                stop = Some(SegmentHit { point: origin + dir * d, normal: -dir, distance: d, body: None });
++            }
++        }
+         let end = origin + dir * length;
+         self.world
+             .query(origin.min(end) - Vec3::splat(0.01), origin.max(end) + Vec3::splat(0.01))
+@@ -355,6 +368,7 @@ impl LabHost<'_> {
+             .filter(|(d, _)| *d <= length)
+             .min_by(|a, b| a.0.total_cmp(&b.0))
+             .map(|(distance, normal)| SegmentHit { point: origin + dir * distance, normal, distance, body: None })
++            .or(stop)
+     }
+     fn spheres(&self) -> Vec<(u32, Vec3, f32)> {
+         let mut out = Vec::new();
+@@ -654,7 +668,8 @@ pub fn update(
+             (centre, &mut *npc_target)
+         });
+         let hosts = host_targets.targets.iter().enumerate().filter(|_| !control.ai).map(|(i, t)| (super::host::TARGET_BASE + i as u32, t.spheres().collect(), npc_damageable(t.radius, false))).collect();
+-        let mut host = LabHost { world, target, centre: combat.target.center, npc, hosts, stats };
++        let stop = host_targets.aim.filter(|_| host_targets.aim_solid && !control.ai).map(|p| (p, 1.0 + 0.2 * p.distance(control.position)));
++        let mut host = LabHost { world, target, centre: combat.target.center, npc, hosts, stats, stop };
+         // TICK-3: the projectile manager's update 0x509670 sits at index 3 of the systems table [0x7403b0], before
+         // the actor manager (index 8) whose tick fires new shots, so a shot spawned this tick first moves next
+         // tick and the weapon timers see this tick's live count [Observed registration order]. Step the pool first.
+@@ -720,6 +735,7 @@ pub fn update(
+                         loud_plasma: false,
+                     };
+                     if pool.fire(defs, &weapons[slot], weapon_types[slot], request, rng, &mut host).is_some() {
++                        control.host_fired.push(super::host::Fired { slot: slot as u8, weapon: names[slot].clone().unwrap_or_default(), muzzle, direction });
+                         // Tracer (COMB-9) [Observed]: when 0x4154c0 says this round is a tracer (ammo before the consume),
+                         // VFX_TRACER_BULLET starts at the muzzle along the shot, unglued: a fixed 4.21-unit beam for 0.1 s.
+                         if weapons[slot].is_tracer() {
+@@ -808,6 +824,7 @@ pub fn update(
+                     loud_plasma: false,
+                 };
+                 if pool.fire(defs, &weapon, weapon_types[slot], request, rng, &mut host).is_some() {
++                    control.host_fired.push(super::host::Fired { slot: slot as u8, weapon: names[slot].clone().unwrap_or_default(), muzzle, direction });
+                     // Tracer (COMB-9): the only shipped TracerRate is PoliceCarGun (6, Barricade's car).
+                     if weapons[slot].is_tracer() {
+                         vfx_requests.push(VfxRequest {
+@@ -944,6 +961,7 @@ pub fn update(
+             };
+             // Alternation (actor+0x4a4 inaccuracy taken as 0 [INFERRED]).
+             *alternate = !*alternate;
++            control.host_fired.push(super::host::Fired { slot: slot as u8, weapon: names[slot].clone().unwrap_or_default(), muzzle, direction });
+             host.stats.last_muzzle = Some(muzzle);
+             let kind = control.special.as_ref().map_or("none", |s| s.name());
+             *host.stats.special_shots.entry(kind.to_string()).or_default() += 1;
+@@ -1072,6 +1090,15 @@ pub fn update(
+         for (efx, centre) in host.stats.explosion_points.drain(..) {
+             let Some(efx) = efx else { continue };
+             let e = defs.explosion(efx);
++            if !control.ai {
++                let slot = weapons.iter().zip(weapon_types.iter()).position(|(w, t)| {
++                    let i = if w.projectile == tf_core::firing::PROJECTILE_NONE { *t } else { w.projectile };
++                    i < tf_core::firing::PROJECTILE_NONE && defs.projectile(i).explosion == efx
++                });
++                if let Some(slot) = slot {
++                    control.host_blasts.push(super::host::Blast { slot: slot as u8, at: centre, radius: e.radius });
++                }
++            }
+             // Camera shake (0x50592d): CameraShakeTime > 0 -> (Time, Amp, Freq, 1.0) with the falloff.
+             if e.camera_shake_time > 0.0 {
+                 let r = tf_core::camera_shake::Request { kind: tf_core::camera_shake::Kind::World([e.camera_shake_time, e.camera_shake_amp, e.camera_shake_freq, 1.0]), at: centre, player: false, actor_scale: 1.0 };
+diff --git a/crates/tf-capi/include/tf_characters.h b/crates/tf-capi/include/tf_characters.h
+index e37a746..b284884 100644
+--- a/crates/tf-capi/include/tf_characters.h
++++ b/crates/tf-capi/include/tf_characters.h
+@@ -95,6 +95,9 @@ typedef struct {
+     char impact[48];
+ } TfHit;
+ 
++typedef struct { uint32_t slot; float muzzle[3], direction[3]; char weapon[48]; } TfShot;
++typedef struct { uint32_t slot; float at[3], radius; } TfBlast;
++
+ typedef struct {
+     uint32_t body, native_state, flags, weapon_slot;
+     float position[3]; /* on foot: between the feet */
+@@ -138,6 +141,8 @@ TF_STATIC_ASSERT(sizeof(TfInput) == 20, "TfInput");
+ TF_STATIC_ASSERT(sizeof(TfTriangle) == 40, "TfTriangle");
+ TF_STATIC_ASSERT(sizeof(TfTarget) == 32, "TfTarget");
+ TF_STATIC_ASSERT(sizeof(TfHit) == 84, "TfHit");
++TF_STATIC_ASSERT(sizeof(TfShot) == 76, "TfShot");
++TF_STATIC_ASSERT(sizeof(TfBlast) == 20, "TfBlast");
+ TF_STATIC_ASSERT(sizeof(TfState) == 264, "TfState");
+ TF_STATIC_ASSERT(sizeof(TfCamera) == 32, "TfCamera");
+ TF_STATIC_ASSERT(sizeof(TfDraw) == 352, "TfDraw");
+@@ -161,8 +166,16 @@ int32_t tf_set_world(const TfTriangle *triangles, uint32_t count);
+ int32_t tf_set_input(const TfInput *input);
+ int32_t tf_set_targets(const TfTarget *targets, uint32_t count);
+ int32_t tf_set_camera(const TfCamera *camera); /* NULL: the original's camera */
++/* What the host's crosshair is on; NULL: the original's ray. solid: shots end there. */
++int32_t tf_set_aim(const float point[3], uint32_t solid);
++/* on: the host decides whom he keeps his aim on and whom his blows go for (NULL: nobody); 0: the original's lock-on. */
++int32_t tf_set_focus(uint32_t on, const float lock[3], const float strike[3]);
++int32_t tf_set_volume(float volume);            /* 0 to 1, from any thread; at 0 nothing new begins */
++int32_t tf_heal(float amount);
+ 
+ int32_t tf_teleport(float x, float y, float z, float heading);
++/* The ground car where the host drives it: the point under it, quaternion x y z w (identity = facing +Z), velocity. */
++int32_t tf_carry_vehicle(const float position[3], const float rotation[4], const float velocity[3]);
+ int32_t tf_change_character(const char *character);
+ int32_t tf_damage_player(const char *impact, float x, float y, float z); /* from a point */
+ int32_t tf_spawn_ai(const char *character, float x, float y, float z);   /* -> index */
+@@ -176,6 +189,9 @@ int32_t tf_state(TfState *out);
+ int32_t tf_ai_state(uint32_t index, TfState *out);
+ int32_t tf_camera(TfCamera *out);
+ int32_t tf_take_hits(TfHit *out, uint32_t cap);  /* -> count */
++int32_t tf_take_shots(TfShot *out, uint32_t cap); /* the player's own shots -> count */
++int32_t tf_take_blasts(TfBlast *out, uint32_t cap); /* where they went off -> count */
++int32_t tf_sounds(char *out, uint32_t cap);      /* what was heard, as JSON -> length */
+ int32_t tf_bones(TfBone *out, uint32_t cap);     /* -> count; cap 0 only counts */
+ 
+ /* Drawing: count, then copy the same frame. Matrices are column-major. */
+diff --git a/crates/tf-capi/src/lib.rs b/crates/tf-capi/src/lib.rs
+index 476e449..2c6b264 100644
+--- a/crates/tf-capi/src/lib.rs
++++ b/crates/tf-capi/src/lib.rs
+@@ -529,6 +529,21 @@ pub extern "C" fn tf_teleport(x: f32, y: f32, z: f32, heading: f32) -> i32 {
+     })
+ }
+ 
++/// The ground car at a place, turn and speed of the host's (position: the ground under it).
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_carry_vehicle(position: *const f32, rotation: *const f32, velocity: *const f32) -> i32 {
++    with(|s| {
++        let (p, r, v) = unsafe { (list(position, 3)?, list(rotation, 4)?, list(velocity, 3)?) };
++        finite(p)?;
++        finite(r)?;
++        finite(v)?;
++        let r = Quat::from_slice(r);
++        if r.length_squared() < 1e-6 { return fail(TF_BAD_ARGUMENT, "the rotation is zero") }
++        let done = s.app().world_mut().resource_mut::<tf_bevy::actor::Control>().carry_vehicle(Vec3::from_slice(p), r.normalize(), Vec3::from_slice(v));
++        if done { Ok(TF_OK) } else { fail(TF_BAD_ARGUMENT, "he is not in a ground vehicle's form") }
++    })
++}
++
+ /// Another character in the same place with full health.
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tf_change_character(character: *const u8) -> i32 {
+@@ -553,6 +568,109 @@ pub unsafe extern "C" fn tf_damage_player(impact: *const u8, x: f32, y: f32, z:
+     })
+ }
+ 
++/// A point of the host's, or none for null.
++unsafe fn maybe(point: *const f32) -> Result<Option<Vec3>, Fail> {
++    if point.is_null() {
++        return Ok(None);
++    }
++    let p = unsafe { point.cast::<[f32; 3]>().read_unaligned() };
++    finite(&p)?;
++    Ok(Some(Vec3::from_array(p)))
++}
++
++/// What the host's crosshair is on, until the next call; null: the original's own ray. `solid`: shots end there.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_set_aim(point: *const f32, solid: u32) -> i32 {
++    with(|s| {
++        s.set_aim(unsafe { maybe(point)? }, solid != 0);
++        Ok(TF_OK)
++    })
++}
++
++/// The host decides whom he keeps his aim on (`lock`) and whom his blows go for (`strike`), until the next call;
++/// null: nobody. `on` 0: the original's own lock-on.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_set_focus(on: u32, lock: *const f32, strike: *const f32) -> i32 {
++    with(|s| {
++        let (lock, strike) = unsafe { (maybe(lock)?, maybe(strike)?) };
++        s.set_focus(tf_bevy::host::Focus { on: on != 0, lock, strike });
++        Ok(TF_OK)
++    })
++}
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++pub struct TfBlast {
++    pub slot: u32,
++    pub at: [f32; 3],
++    pub radius: f32,
++}
++
++/// Where the player's shots went off since the last call.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_take_blasts(out: *mut TfBlast, cap: u32) -> i32 {
++    with(|s| {
++        let blocks: Vec<TfBlast> = s.take_blasts().iter().take(cap as usize).map(|b| TfBlast { slot: u32::from(b.slot), at: b.at.to_array(), radius: b.radius }).collect();
++        unsafe { put_all(out, cap, &blocks) }
++    })
++}
++
++/// How loud everything is, 0 to 1. At 0 nothing new begins. May be called from any thread, with or without a session.
++#[unsafe(no_mangle)]
++pub extern "C" fn tf_set_volume(volume: f32) -> i32 {
++    if !volume.is_finite() {
++        return TF_BAD_ARGUMENT;
++    }
++    tf_bevy::audio::set_volume(volume);
++    TF_OK
++}
++
++/// What was asked to be heard so far, as JSON with its NUL; answers its length, copies what fits.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_sounds(out: *mut u8, cap: u32) -> i32 {
++    with(|s| {
++        let mut text = s.sounds().to_string().into_bytes();
++        text.push(0);
++        if !out.is_null() && text.len() <= cap as usize {
++            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
++        }
++        Ok(text.len() as i32)
++    })
++}
++
++/// Gives the player health back, up to the full.
++#[unsafe(no_mangle)]
++pub extern "C" fn tf_heal(amount: f32) -> i32 {
++    with(|s| {
++        finite(&[amount])?;
++        s.heal(amount);
++        Ok(TF_OK)
++    })
++}
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++pub struct TfShot {
++    pub slot: u32,
++    pub muzzle: [f32; 3],
++    pub direction: [f32; 3],
++    pub weapon: [u8; 48],
++}
++
++/// The player's own shots since the last call. More than `cap`: the oldest ones, the rest is dropped.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tf_take_shots(out: *mut TfShot, cap: u32) -> i32 {
++    with(|s| {
++        let blocks: Vec<TfShot> = s
++            .take_shots()
++            .iter()
++            .take(cap as usize)
++            .map(|h| TfShot { slot: u32::from(h.slot), muzzle: h.muzzle.to_array(), direction: h.direction.to_array(), weapon: name(&h.weapon) })
++            .collect();
++        unsafe { put_all(out, cap, &blocks) }
++    })
++}
++
+ /// An AI Transformer with the original's fighting script; answers its index.
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tf_spawn_ai(character: *const u8, x: f32, y: f32, z: f32) -> i32 {
+diff --git a/crates/tf-core/src/car.rs b/crates/tf-core/src/car.rs
+index 16f9461..49e6c07 100644
+--- a/crates/tf-core/src/car.rs
++++ b/crates/tf-core/src/car.rs
+@@ -1089,6 +1089,14 @@ fn place_body(c: &mut Car, m: &M4) {
+ }
+ 
+ impl Car {
++    /// The host's placement of a car that is already driving: matrix and velocity, nothing else reset.
++    pub fn carry(&mut self, m: &M4, velocity: V3) {
++        place_body(self, m);
++        self.body.velocity = velocity;
++        self.body.angular_velocity = [0.0; 3];
++        self.velocity = velocity;
++    }
++
+     /// Wheel indices in the island constraint list order (see [`Car::parking_list`]).
+     pub fn parking_order(&self) -> Vec<usize> {
+         if self.parking_list.is_empty() { (0..self.wheels.len()).rev().collect() } else { self.parking_list.clone() }

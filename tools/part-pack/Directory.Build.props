@@ -1,0 +1,3 @@
+<Project>
+  <PropertyGroup><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../target/part-pack/obj/</BaseIntermediateOutputPath></PropertyGroup>
+</Project>

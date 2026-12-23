@@ -1,0 +1,121 @@
+//! GTA's own car as his other form: made with him, hidden until he is a car, driven by the player with all of GTA's driving.
+use crate::config::Config;
+use crate::natives::{Natives, b, f, hash as h, i};
+use glam::{Quat, Vec3};
+use tf_host::engine::Carried;
+
+pub struct Car {
+    pub id: i32,
+    /// Its middle above the ground when it stands.
+    rest: f32,
+    /// How far its middle is ahead of his own car's, so that both stand on the same wheels.
+    ahead: f32,
+}
+/// GTA's flag for a person who can be thrown through the windscreen.
+const THROUGH_WINDSCREEN: u64 = 32;
+/// GTA's number for the wheels' own colour.
+const PLAIN_ALLOY: u64 = 156;
+/// The room the robot needs above the ground.
+const HEIGHT: f32 = 5.6;
+
+impl Car {
+    /// Hidden and out of the way. None when GTA has no room for one more, or does not have the model ready.
+    pub fn new(n: &Natives, model: u64, config: &Config, at: Vec3, heading: f32) -> Option<Self> {
+        if !n.is(h::HAS_MODEL_LOADED, &[model]) { return None }
+        let id = n.call(h::CREATE_VEHICLE, &[model, f(at.x), f(at.y), f(at.z), f(heading), 0, 0, 0]);
+        if id == 0 { return None }
+        let (car, c) = (Self { id, rest: 0.6, ahead: config.ahead }, i(id));
+        car.park(n);
+        // GTA, and other mods, leave it alone.
+        n.call(h::SET_ENTITY_AS_MISSION_ENTITY, &[c, 1, 1]);
+        n.call(h::SET_ENTITY_INVINCIBLE, &[c, b(!config.fight), 0]);
+        // Only bullets get through to him; what an explosion does to him is seen on the player.
+        n.call(h::SET_ENTITY_PROOFS, &[c, 0, 1, 1, 1, 1, 1, 0, 1]);
+        n.call(h::SET_VEHICLE_TYRES_CAN_BURST, &[c, 0]);
+        n.call(h::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED, &[c, 0]);
+        car.dress(n, config);
+        n.call(h::SET_VEHICLE_DIRT_LEVEL, &[c, f(0.)]);
+        Some(car)
+    }
+    /// GTA gives a new car its colours, wheels, extras and plate by chance. His pieces were made from one look: this one.
+    fn dress(&self, n: &Natives, config: &Config) {
+        let c = i(self.id);
+        // The finish comes with the numbered colours (metallic yellow and black), the colour itself with the custom ones.
+        n.call(h::SET_VEHICLE_COLOURS, &[c, 89, 0]);
+        n.call(h::SET_VEHICLE_EXTRA_COLOURS, &[c, 89, PLAIN_ALLOY]);
+        for (what, colour) in [(h::SET_VEHICLE_CUSTOM_PRIMARY_COLOUR, config.paint), (h::SET_VEHICLE_CUSTOM_SECONDARY_COLOUR, config.stripes)] {
+            let [r, g, b] = colour.map(u64::from);
+            n.call(what, &[c, r, g, b]);
+        }
+        // Black windows: nobody sits in him.
+        n.call(h::SET_VEHICLE_MOD_KIT, &[c, 0]);
+        n.call(h::SET_VEHICLE_WINDOW_TINT, &[c, 1]);
+        // The last argument means "off". Above 9 are choices for the inside.
+        for extra in 1..=9 { if n.is(h::DOES_EXTRA_EXIST, &[c, extra]) { n.call(h::SET_VEHICLE_EXTRA, &[c, extra, 0]); } }
+        n.call(h::SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX, &[c, 0]);
+        n.call(h::SET_VEHICLE_NUMBER_PLATE_TEXT, &[c, c"BMBL BEE".as_ptr() as u64]);
+    }
+    pub fn park(&self, n: &Natives) {
+        let c = i(self.id);
+        n.visible(self.id, false);
+        n.call(h::SET_ENTITY_COLLISION, &[c, 0, 0]);
+        n.call(h::FREEZE_ENTITY_POSITION, &[c, 1]);
+        n.call(h::SET_VEHICLE_ENGINE_ON, &[c, 0, 1, 1]);
+    }
+    /// At `ground`, on the road or in the air, with the player at the wheel, as fast as he was.
+    pub fn take_over(&mut self, n: &Natives, ped: i32, ground: Vec3, rotation: Quat, velocity: Vec3) {
+        let c = i(self.id);
+        let ground = ground + rotation * Vec3::Y * self.ahead;
+        n.call(h::SET_VEHICLE_FIXED, &[c]);
+        n.call(h::SET_VEHICLE_DIRT_LEVEL, &[c, f(0.)]);
+        n.call(h::SET_ENTITY_COLLISION, &[c, 1, 1]);
+        n.call(h::FREEZE_ENTITY_POSITION, &[c, 0]);
+        n.leap(self.id, ground + rotation * Vec3::Z * self.rest);
+        n.turn(self.id, rotation);
+        let road = n.ground(ground + Vec3::Z * 1.5);
+        let stands = road.is_some_and(|z| (z - ground.z).abs() < 0.35);
+        if stands {
+            n.call(h::SET_VEHICLE_ON_GROUND_PROPERLY, &[c, f(5.)]);
+            let middle = n.vector(h::GET_ENTITY_COORDS, &[c, 1]).z - road.unwrap_or(ground.z);
+            if middle.is_finite() { self.rest = middle.clamp(0.2, 1.2) }
+        }
+        let p = i(ped);
+        n.call(h::CLEAR_PED_TASKS_IMMEDIATELY, &[p]);
+        n.call(h::FREEZE_ENTITY_POSITION, &[p, 0]);
+        n.call(h::SET_PED_CONFIG_FLAG, &[p, THROUGH_WINDSCREEN, 0]);
+        n.call(h::SET_PED_CAN_BE_DRAGGED_OUT, &[p, 0]);
+        n.call(h::SET_PED_INTO_VEHICLE, &[p, c, i(-1)]);
+        n.call(h::SET_VEHICLE_ENGINE_ON, &[c, 1, 1, 0]);
+        n.call(h::SET_ENTITY_VELOCITY, &[c, f(velocity.x), f(velocity.y), f(velocity.z)]);
+        // This turns the wheels too, but takes away the rise or fall of a car in the air.
+        if stands { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
+        n.visible(self.id, true);
+    }
+    pub fn has(&self, n: &Natives, ped: i32) -> bool { n.exists(self.id) && n.is(h::IS_PED_IN_VEHICLE, &[i(ped), i(self.id), 0]) }
+    /// Where it is now, for the library's car to follow.
+    pub fn now(&self, n: &Natives) -> Carried {
+        let rotation = n.rotation(self.id);
+        let middle = n.vector(h::GET_ENTITY_COORDS, &[i(self.id), 1]);
+        Carried { ground: middle - rotation * Vec3::new(0., self.ahead, self.rest), rotation, velocity: n.vector(h::GET_ENTITY_VELOCITY, &[i(self.id)]) }
+    }
+    /// Whether the robot can stand up where the car is.
+    pub fn room(&self, n: &Natives) -> bool {
+        let at = n.vector(h::GET_ENTITY_COORDS, &[i(self.id), 1]);
+        n.blocked(at, at + Vec3::Z * (HEIGHT - self.rest), self.id).is_none()
+    }
+    pub fn remove(self, n: &Natives) {
+        if n.exists(self.id) { n.delete_vehicle(self.id) }
+    }
+    /// GTA has begun a scene with the player at the wheel: it stays his, as an ordinary car.
+    pub fn give_away(self, n: &Natives) {
+        if !n.exists(self.id) { return }
+        let c = i(self.id);
+        n.visible(self.id, true);
+        n.call(h::SET_ENTITY_COLLISION, &[c, 1, 1]);
+        n.call(h::FREEZE_ENTITY_POSITION, &[c, 0]);
+        n.call(h::SET_ENTITY_INVINCIBLE, &[c, b(false), 0]);
+        n.call(h::SET_ENTITY_PROOFS, &[c, 0, 0, 0, 0, 0, 0, 0, 0]);
+        n.call(h::SET_VEHICLE_TYRES_CAN_BURST, &[c, 1]);
+        n.let_go(self.id);
+    }
+}
