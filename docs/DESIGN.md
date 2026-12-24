@@ -118,6 +118,8 @@ and the robot wears that vehicle's textures so both forms belong together.
 * **Look** (`kits/Starscream.json`): the plane's skin goes to the panels that fold; on the robot its wings, fins and nozzles take the place of his own. `ways` in a
   kit says how a piece of the plane is turned to lie on him, `straight` keeps round nozzles round.
 * **Coming down.** He falls 600 m in 10 s at no more than 60 m/s, lands on the street, and can be the jet again on the way **[measured with `tf-fly`]**.
+* **Before he is seen** he changes, drives or flies, and fires once, so that everything is read. That happens over an empty field, not on the map: between houses the jet hit
+  one in 4 of 48 starts, and he did not come **[seen in the game, measured with `tf-start`; now 0 of 48]**.
 * **Two in one pack.** Every character has his own models, pictures and measures (`tf-host/src/body.rs`: height, width, reach, where his shots begin). The library holds one
   session at a time, so F10 closes one and opens the other.
 * **Not solved:** a post he swings passes over people nearer than about 11 m. The swing is the original's, for enemies of his own size.

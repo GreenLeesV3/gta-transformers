@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
         auto car = reinterpret_cast<int (*)()>(GetProcAddress(hook, "stage_car"));
         const unsigned on = 1u << 31, gas = 1u << 7, change = 1u << 3;
         char what[120];
-        place(-1336.f, -3044.f, 14.9f, 240.f);
+        place(-1510.f, -2944.f, 14.9f, 240.f); // Far enough back: the runway ends some 620 m on.
         run(30);
         key(VK_F9);
         for (int k = 0; k < 90 && (run(20), player); ++k) {}

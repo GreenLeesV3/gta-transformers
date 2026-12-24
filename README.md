@@ -23,7 +23,7 @@ flying, and the robot wears that vehicle's pieces, textures and paint.
 | Picking up and throwing people, vehicles and things of the street | played in the game |
 | A radio voice made of songs, and nobody at the wheel | played in the game |
 | His own weapon effects and sounds | in, not yet judged in the game |
-| Starscream: the robot, GTA's Raiju as his jet, its wings, fins and paint on him, changing in mid-air | tested outside the game only |
+| Starscream: the robot, GTA's Raiju as his jet, its wings, fins and paint on him, changing in mid-air | played in the game |
 | Lock-on that prefers who is near or shoots at you | tested outside the game only |
 | Other characters, shooting as a car | not yet |
 

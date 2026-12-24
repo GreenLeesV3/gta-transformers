@@ -164,6 +164,8 @@ struct Session {
     /// What is held ready, and the part of it the library has.
     patch: Arc<Patch>,
     reach: Reach,
+    /// He is on the field, not on the map.
+    field: bool,
     asked: bool,
     safe: Vec3,
     lost: f32,
@@ -322,13 +324,14 @@ impl Engine {
         library.set_volume(0.).map_err(error)?;
         library.open(&self.settings.character, space::to_tf(floor - origin + Vec3::Z * 0.05).to_array(), turned, self.settings.volume > 0.).map_err(error)?;
         self.session = Some(Session {
-            epoch, origin, patch, reach, asked: false, safe: floor, lost: 0., looked: 0,
+            epoch, origin, patch, reach, field: false, asked: false, safe: floor, lost: 0., looked: 0,
             ticks: [(floor, heading); 2], since: 0., shown: None, airborne: false, planar: Vec3::ZERO, grips: [None; 2], meshes: HashMap::new(), pictures: HashMap::new(), sheets: HashMap::new(),
         });
         library.set_world(&triangles).map_err(error)?;
         // He starts a little above the ground: let him settle before anyone sees him.
         for _ in 0..15 { self.frame(0.04, Input::default(), None, None, &Around::default())?; }
         let ready = clock.elapsed().as_secs_f32();
+        self.field(floor)?;
         self.rehearse()?;
         self.back(floor, turned)?;
         for _ in 0..15 { self.frame(0.04, Input::default(), None, None, &Around::default())?; }
@@ -337,18 +340,25 @@ impl Engine {
         self.tell(Event::Frame(Box::new(first)));
         Ok(())
     }
-    /// To where he started: a flyer is far from there by now, and the library has only the ground around him.
+    /// A wide flat field instead of the map: whatever he does while nobody sees him, a house or a bridge is not in his way.
+    fn field(&mut self, floor: Vec3) -> Result<(), String> {
+        let (library, s) = self.library.as_ref().zip(self.session.as_mut()).ok_or("no session")?;
+        const WIDE: f32 = 3000.;
+        let [a, b, c, d] = [[-WIDE, -WIDE], [WIDE, -WIDE], [WIDE, WIDE], [-WIDE, WIDE]].map(|[x, y]| space::to_tf(floor - s.origin + Vec3::new(x, y, 0.)).to_array());
+        library.set_world(&[[a, b, c], [a, c, d]].map(|vertices| abi::Triangle { vertices, class: abi::terrain::TARMAC })).map_err(|e| e.to_string())?;
+        s.field = true;
+        Ok(())
+    }
+    /// Back to the map, and to where he started.
     fn back(&mut self, floor: Vec3, turned: f32) -> Result<(), String> {
         let (library, map) = self.library.as_ref().zip(self.map.as_ref()).ok_or("not loaded")?;
         let s = self.session.as_mut().ok_or("no session")?;
-        if !s.reach.covers(floor, 9.) || s.asked {
-            let stopped = |_| "the map thread stopped".to_string();
-            if std::mem::take(&mut s.asked) { map.answer.recv().map_err(|_| stopped(()))?; }
-            map.ask.send((Reach::of(floor, Vec3::ZERO, false), s.origin)).map_err(|_| stopped(()))?;
-            let (reach, patch, triangles) = map.answer.recv().map_err(|_| stopped(()))?;
-            library.set_world(&triangles).map_err(|e| e.to_string())?;
-            (s.reach, s.patch) = (reach, patch);
-        }
+        let stopped = |_| "the map thread stopped".to_string();
+        if std::mem::take(&mut s.asked) { map.answer.recv().map_err(|_| stopped(()))?; }
+        map.ask.send((Reach::of(floor, Vec3::ZERO, false), s.origin)).map_err(|_| stopped(()))?;
+        let (reach, patch, triangles) = map.answer.recv().map_err(|_| stopped(()))?;
+        library.set_world(&triangles).map_err(|e| e.to_string())?;
+        (s.reach, s.patch, s.field) = (reach, patch, false);
         library.teleport(space::to_tf(floor - s.origin + Vec3::Z * 0.05).to_array(), turned).map_err(|e| e.to_string())?;
         (s.shown, s.safe, s.lost) = (Some(floor), floor, 0.);
         Ok(())
@@ -384,7 +394,7 @@ impl Engine {
         let mut out_triangles = 0;
         // If he comes to the end of what the library has, he waits for the rest rather than fall through.
         let here = s.shown.unwrap_or(s.ticks[1].0);
-        let answer = if s.asked && !s.reach.covers(here, 3.) { map.answer.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| TryRecvError::Disconnected) } else { map.answer.try_recv() };
+        let answer = if s.field { Err(TryRecvError::Empty) } else if s.asked && !s.reach.covers(here, 3.) { map.answer.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| TryRecvError::Disconnected) } else { map.answer.try_recv() };
         match answer {
             Ok((reach, patch, triangles)) => {
                 s.asked = false;
@@ -528,7 +538,7 @@ impl Engine {
         let form = match state.body { abi::body::ROBOT => Form::Robot, _ if phase == "transform_land" => Form::Robot, abi::body::TRANSFORMING => Form::Changing, _ if phase.starts_with("to_") => Form::Changing, _ => Form::Vehicle };
         // Every few frames is enough: it only matters when he falls or leaves.
         s.looked += 1;
-        if s.looked % 6 == 1 || s.lost > 0. {
+        if !s.field && (s.looked % 6 == 1 || s.lost > 0.) {
             match s.patch.ground(position + Vec3::Z * 0.6, 120.) {
                 Some(z) => {
                     s.lost = 0.;
@@ -548,7 +558,7 @@ impl Engine {
             }
         }
         // Asked for well before he gets there: reading may take a moment.
-        if !s.asked && !s.reach.covers(exact + velocity * pace * 0.6, 9.) {
+        if !s.field && !s.asked && !s.reach.covers(exact + velocity * pace * 0.6, 9.) {
             map.ask.send((Reach::of(exact, velocity * pace, driving), s.origin)).map_err(|_| "the map thread stopped")?;
             s.asked = true;
         }
