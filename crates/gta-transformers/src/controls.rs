@@ -100,11 +100,14 @@ pub fn read(n: &Natives, keys: &dyn Keys, config: &Config, form: Form, dt: f32) 
     if !config.invert { out.turn[1] = -out.turn[1] }
     out
 }
-/// He is GTA's car: GTA has the controls, except for getting out and for shooting out of the window.
-pub fn lend(n: &Natives) {
-    // Getting out, entering, the driver's weapons and aim; 204 is the pad's button for changing.
-    for control in [75, 23, 24, 25, 68, 69, 70, 91, 92, 114, 140, 141, 142, 257] { n.call(h::DISABLE_CONTROL_ACTION, &[0, control, 1]); }
+/// He is GTA's vehicle: GTA has the controls, except for getting out and for shooting out of the window. A plane's own guns and missiles are his.
+pub fn lend(n: &Natives, armed: bool) {
+    // Getting out, entering; 204 is the pad's button for changing.
+    for control in [75, 23] { n.call(h::DISABLE_CONTROL_ACTION, &[0, control, 1]); }
     n.call(h::DISABLE_CONTROL_ACTION, &[2, 204, 1]);
+    if armed { return }
+    // The driver's weapons and aim.
+    for control in [24, 25, 68, 69, 70, 91, 92, 114, 140, 141, 142, 257] { n.call(h::DISABLE_CONTROL_ACTION, &[0, control, 1]); }
     let player = n.call(h::PLAYER_ID, &[]) as u64;
     n.call(h::DISABLE_PLAYER_FIRING, &[player, 1]);
 }

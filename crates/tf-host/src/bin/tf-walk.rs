@@ -37,7 +37,7 @@ fn main() {
         let start = w.last.position;
         println!("  first frame at {start:.2}, {} parts, {}", w.last.parts.len(), w.last.phase);
         w.run(1.5, 0, Vec2::ZERO);
-        failures += ok("stands", w.last.position.distance(start) < 0.5 && w.last.form == Form::Robot && w.last.parts.len() > 100, &w.last);
+        failures += ok("stands", w.last.position.distance(start) < 0.5 && w.last.form == Form::Robot && w.last.parts.len() > 80, &w.last);
         let ground = w.last.position.z;
         w.run(0.35, b::JUMP, Vec2::ZERO);
         w.run(0.15, 0, Vec2::ZERO);
@@ -57,6 +57,8 @@ fn main() {
             failures += ok("runs", w.last.position.with_z(0.).distance(from.with_z(0.)) > 2. || climbed, &w.last);
         }
         println!("  climbed: {climbed}");
+        // The rest is a car's; `tf-fly` has a jet's.
+        if tf_host::body::Body::of(character).flies { w.run(3., 0, Vec2::ZERO); println!("  {} unknown parts", w.unknown); jobs.send(Job::Stop).unwrap(); continue }
         w.run(3., 0, Vec2::ZERO);
         // In a jump he has to be a car before he is down again, and go on falling as he fell.
         let floor = w.last.position.z;
@@ -74,7 +76,7 @@ fn main() {
         // On the ground, or on a roof: right on top of something of the map's either way.
         let under = {
             let p = w.last.position;
-            let patch = tf_host::world::World::open(map.as_ref()).unwrap().patch(p, 20.);
+            let patch = tf_host::world::World::open(map.as_ref()).unwrap().patch(p, 20., 60.);
             [(0., 0.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into_iter().filter_map(|(x, y)| patch.ground(p + Vec3::new(x, y, 1.), 40.)).max_by(f32::total_cmp).map_or(99., |z| p.z - z)
         };
         failures += ok(&format!("lands as a car, {under:.1} m above what lies below"), w.last.form == Form::Vehicle && (w.last.position.z < floor + 1. || under < 0.6), &w.last);
@@ -104,7 +106,7 @@ fn main() {
         w.run(1.5, b::ATTACK, Vec2::ZERO);
         w.run(0.1, b::TRANSFORM, Vec2::ZERO);
         w.run(4., 0, Vec2::ZERO);
-        failures += ok("is a robot again", w.last.form == Form::Robot && w.last.parts.len() > 100, &w.last);
+        failures += ok("is a robot again", w.last.form == Form::Robot && w.last.parts.len() > 80, &w.last);
         failures += ok(&format!("safe place {:.1}", w.last.safe), w.last.safe.distance(w.last.position) < 30., &w.last);
         println!("  {} unknown parts; {} frames, mean {:.2} ms, worst library {:.1} world {:.1} whole {:.1} ms", w.unknown, w.frames, w.total / w.frames as f32, w.worst[0], w.worst[1], w.worst[2]);
         jobs.send(Job::Stop).unwrap();
@@ -119,7 +121,7 @@ fn climb(jobs: &std::sync::mpsc::SyncSender<Job>, events: &Receiver<Event>, map:
     let mut world = tf_host::world::World::open(map.as_ref()).unwrap();
     let (mut tried, mut climbed) = (0, 0);
     for centre in [Vec3::new(195., -934., 40.), Vec3::new(-75., -818., 40.), Vec3::new(-275., 6225., 35.)] {
-        let patch = world.patch(centre, 90.);
+        let patch = world.patch(centre, 90., 60.);
         let mut here = 0;
         let classes: Vec<u32> = world.triangles(&patch, Vec3::ZERO).iter().map(|t| t.class).collect();
         // First face from the front: distance, class, how much the face looks back.
@@ -208,7 +210,7 @@ impl Walk<'_> {
             match wait(self.events) {
                 Event::Frame(f) => { self.last = *f; return }
                 Event::Failed { text, .. } => { println!("FAILED: {text}"); std::process::exit(1) }
-                Event::Note(n) if n.contains("not in the pack") => self.unknown += 1,
+                Event::Note(n) if n.contains("not in the pack") => { self.unknown += 1; println!("  {n}") }
                 e => println!("  {e:?}"),
             }
         }

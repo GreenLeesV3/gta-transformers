@@ -17,8 +17,11 @@ sealed class Textures
     readonly SortedDictionary<string, (int W, int H, int Levels, string Format, string Usage, byte[] Data)> made = new();
     public int Count => made.Count;
 
-    public Textures(string folder, JsonElement list, byte[]? paint = null, byte[]? stripes = null)
+    /// Which of his colours are paint, when it is not the yellow this began with: hue from and to with their soft edges (degrees), how strong and how light at least.
+    readonly float[]? painted;
+    public Textures(string folder, JsonElement list, byte[]? paint = null, byte[]? stripes = null, float[]? painted = null)
     {
+        this.painted = painted;
         this.stripes = stripes ?? new byte[] { 12, 12, 12 };
         this.paint = paint;
         this.folder = folder;
@@ -38,9 +41,9 @@ sealed class Textures
         {
             int N(string k) => t.Value.GetProperty(k).GetInt32();
             int w = N("width"), h = N("height"), format = N("format");
-            if (format is not (77 or 78)) throw new Exception($"{t.Name}: format {format} is not handled");
+            if (format is not (71 or 72 or 77 or 78)) throw new Exception($"{t.Name}: format {format} is not handled");
             var data = File.ReadAllBytes(Path.Combine(folder, t.Name[..20] + ".bin"));
-            var (rgb, a) = (Decode(format, data, w, h), BlockAlpha(data, w, h));
+            var (rgb, a) = (Decode(format, data, w, h), format < 77 ? Holes(data, w, h) : BlockAlpha(data, w, h));
             if (t.Name.Length == 21)
                 for (int i = 0; i < a.Length; i++)
                 {
@@ -106,6 +109,20 @@ sealed class Textures
         }
         return a;
     }
+    // DXT1 can only leave places out altogether.
+    static byte[] Holes(ReadOnlySpan<byte> d, int w, int h)
+    {
+        var a = new byte[w * h];
+        for (int b = 0; b < w / 4 * (h / 4); b++)
+        {
+            int o = b * 8; bool solid = (d[o] | d[o + 1] << 8) > (d[o + 2] | d[o + 3] << 8);
+            uint bits = BitConverter.ToUInt32(d[(o + 4)..]);
+            for (int i = 0; i < 16; i++) a[(b / (w / 4) * 4 + i / 4) * w + b % (w / 4) * 4 + i % 4] = (byte)(solid || (bits >> 2 * i & 3) != 3 ? 255 : 0);
+        }
+        return a;
+    }
+    /// A picture of the game's as red, green and blue; one that only has an alpha as grey.
+    public static byte[] Pixels(Texture t) => t.Format == TextureFormat.D3DFMT_A8 ? t.Data.FullData.Take(t.Width * t.Height).SelectMany(a => new[] { a, a, a }).ToArray() : Colours(t);
     static byte[] Colours(Texture t) => Decode(t.Format == TextureFormat.D3DFMT_DXT1 ? 71 : t.Format == TextureFormat.D3DFMT_DXT5 ? 77 : throw new Exception($"{t.Name}: {t.Format} is not handled"), t.Data.FullData, t.Width, t.Height);
     // A picture of our own with its smaller copies.
     string Make(string name, int w, int h, byte[] rgb)
@@ -140,6 +157,33 @@ sealed class Textures
                 rgb[i * 3 + k] = (byte)((own * a[i] + below[k] * (255 - a[i])) / 255);
             }
         return Make(name, t.Width, t.Height, rgb);
+    }
+    /// A jet's skin: the paint, worn, with the strips along its panels a shade lighter **[how GTA mixes the strips in is guessed]**.
+    public string Skin(Texture wear, Texture strips, int slot)
+    {
+        var name = $"tfk_s_{wear.Name.ToLowerInvariant()}_{slot}";
+        if (made.ContainsKey(name)) return name;
+        var (from, mask, to) = (Pixels(wear), Pixels(strips), Slot(slot));
+        const int N = 1024;
+        var rgb = new byte[N * N * 3];
+        double usual = 0;
+        for (int i = 0; i < from.Length; i += 3 * 97) usual += from[i];
+        usual /= (from.Length + 3 * 97 - 1) / (3 * 97);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                float worn = 0, strip = 0;
+                for (int j = 0; j < 4; j++)
+                {
+                    int px = x * 2 + (j & 1), py = y * 2 + (j >> 1);
+                    worn += from[(py * wear.Height / (2 * N) * wear.Width + px * wear.Width / (2 * N)) * 3] / 4f;
+                    strip += mask[(py * strips.Height / (2 * N) * strips.Width + px * strips.Width / (2 * N)) * 3] / 4f / 255;
+                }
+                // The wear is faint; a little more of it shows at his size.
+                float k = 1 + ((float)(worn / usual) - 1) * 1.8f;
+                for (int c = 0; c < 3; c++) rgb[(y * N + x) * 3 + c] = (byte)Math.Clamp((to[c] + (255 - to[c]) * strip * 0.45f) * k, 0, 255);
+            }
+        return Make(name, N, N, rgb);
     }
     /// The number plate as GTA writes it: letters from its own font, where carcols.ymt puts them.
     public string Plate(Texture plate, Texture font, string text)
@@ -185,14 +229,19 @@ sealed class Textures
         made[name] = (w, h, levels, format, usage, data[skip..]);
         return name;
     }
-    public static bool IsPaint(SharpDX.Vector3 c) => Painted(c) > 0.5f;
-    // How much of a colour is his yellow: its hue between orange and yellow, strong, and not too dark.
-    static float Painted(SharpDX.Vector3 c)
+    public bool IsPaint(SharpDX.Vector3 c) => Painted(c) > 0.5f;
+    // How much of a colour is his paint. The yellow: its hue between orange and yellow, strong, and not too dark.
+    float Painted(SharpDX.Vector3 c)
     {
         float hi = MathF.Max(c.X, MathF.Max(c.Y, c.Z)), lo = MathF.Min(c.X, MathF.Min(c.Y, c.Z));
+        static float Ramp(float v, float a, float b) => Math.Clamp((v - a) / (b - a), 0, 1);
+        if (painted is { } w)
+        {
+            float d = MathF.Max(1e-4f, hi - lo), h = 60 * (hi == c.X ? (c.Y - c.Z) / d + 6 : hi == c.Y ? (c.Z - c.X) / d + 2 : (c.X - c.Y) / d + 4) % 360;
+            return Ramp(h, w[0], w[1]) * (1 - Ramp(h, w[2], w[3])) * Ramp(d / MathF.Max(hi, 1e-4f), w[4], w[5]) * Ramp(hi, w[6], w[7]);
+        }
         if (hi < 0.08f || hi != c.X) return 0;
         float hue = 60 * (c.Y - c.Z) / MathF.Max(1e-4f, hi - lo), strong = (hi - lo) / hi;
-        static float Ramp(float v, float a, float b) => Math.Clamp((v - a) / (b - a), 0, 1);
         return Ramp(hue, 12, 24) * (1 - Ramp(hue, 62, 72)) * Ramp(strong, 0.42f, 0.62f) * Ramp(hi, 0.14f, 0.3f);
     }
     readonly Dictionary<string, (int W, int H, byte[] Rgb)> pictures = new();

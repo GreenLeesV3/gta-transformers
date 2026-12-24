@@ -68,6 +68,7 @@ pub struct World {
 pub struct Patch {
     pub centre: Vec3,
     pub radius: f32,
+    pub depth: f32,
     /// GTA axes.
     pub faces: Vec<Face>,
     /// Primitives that could not be read, and files that could not be opened.
@@ -232,10 +233,10 @@ impl World {
     pub fn placements(&self) -> usize {
         self.instances.len()
     }
-    /// All static triangles within `radius` (a square column, 60 m down and 120 m up).
-    pub fn patch(&mut self, centre: Vec3, radius: f32) -> Patch {
+    /// All static triangles within `radius` (a square column, `depth` down and 120 m up).
+    pub fn patch(&mut self, centre: Vec3, radius: f32, depth: f32) -> Patch {
         let start = std::time::Instant::now();
-        let region = Region { min: centre - Vec3::new(radius, radius, 60.), max: centre + Vec3::new(radius, radius, 120.) };
+        let region = Region { min: centre - Vec3::new(radius, radius, depth), max: centre + Vec3::new(radius, radius, 120.) };
         let (a, b) = (cell(region.min), cell(region.max));
         let mut ids: BTreeSet<u32> = self.large.iter().copied().collect();
         for y in a.y..=b.y {
@@ -257,7 +258,7 @@ impl World {
             }
             self.trim();
         }
-        Patch { centre, radius, faces, rejected, ms: start.elapsed().as_secs_f32() * 1e3 }
+        Patch { centre, radius, depth, faces, rejected, ms: start.elapsed().as_secs_f32() * 1e3 }
     }
     fn asset(&mut self, id: u32) -> Result<&Asset, String> {
         self.clock += 1;
@@ -386,7 +387,7 @@ mod tests {
     fn he_is_given_a_place_with_room() {
         let wall = |x: f32| [[Vec3::new(x, -50., 0.), Vec3::new(x, 50., 0.), Vec3::new(x, 50., 9.)], [Vec3::new(x, -50., 0.), Vec3::new(x, 50., 9.), Vec3::new(x, -50., 9.)]];
         let flat = |z: f32, r: f32| [[Vec3::new(-r, -r, z), Vec3::new(r, -r, z), Vec3::new(r, r, z)], [Vec3::new(-r, -r, z), Vec3::new(r, r, z), Vec3::new(-r, r, z)]];
-        let patch = |t: Vec<[Vec3; 3]>| Patch { centre: Vec3::ZERO, radius: 50., faces: t.into_iter().map(|points| Face { points, material: 0 }).collect(), rejected: 0, ms: 0. };
+        let patch = |t: Vec<[Vec3; 3]>| Patch { centre: Vec3::ZERO, radius: 50., depth: 60., faces: t.into_iter().map(|points| Face { points, material: 0 }).collect(), rejected: 0, ms: 0. };
         let open = patch(flat(0., 50.).to_vec());
         assert_eq!(open.place_for(Vec3::ZERO, 2.1, 6., 20.), Some(Vec3::ZERO));
         let beside = patch([flat(0., 50.), wall(1.)].concat());
@@ -427,7 +428,7 @@ mod tests {
         fs::write(root.join("instances.jsonl"), format!("{}\n{}\n", line(0), line(1))).unwrap();
         let mut w = World::open(&root).unwrap();
         assert_eq!(w.placements(), 1, "the copy for weapons is left out");
-        let p = w.patch(Vec3::new(101., -199., 31.), 50.);
+        let p = w.patch(Vec3::new(101., -199., 31.), 50., 60.);
         assert_eq!((p.faces.len(), p.rejected), (1, 0));
         assert_eq!(p.ground(Vec3::new(101., -199., 31.), 5.), Some(30.));
         assert_eq!(p.ground(Vec3::new(101., -199., 29.), 5.), None);

@@ -132,7 +132,7 @@ It only adds files; none of the game's own is changed:
 | In GTA's folder | |
 |---|---|
 | `gta-transformers.asi`, `GtaTransformers/` | the mod, its settings and logs |
-| `mods/update/x64/dlcpacks/tfparts/` | the character's parts |
+| `mods/update/x64/dlcpacks/tfparts/` | the characters' parts |
 | `newmods/common/data/dlclist.xml` | the game's list of packs with one more line |
 | `ScriptHookV.dll`, `dinput8.dll`, `xinput1_4.dll`, `args.txt`, `RageOpenV.asi`, `RageOpenV.ini` | the loaders. Those you have already are kept |
 

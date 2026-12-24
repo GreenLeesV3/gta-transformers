@@ -1,7 +1,8 @@
 # Issues found in tf_characters
 
 Found while putting the library of [tf2007-characters](https://github.com/GreenLeesV3/tf2007-characters) into GTA V, at its first public
-version (`54f2e4c`). What this mod needs differently is in `patches/port.patch`, applied to a private copy by `scripts/Build.ps1`.
+version (`54f2e4c`). What this mod needs differently is in `patches/port.patch` and, on top of it,
+`patches/port-air.patch`, applied to a private copy by `scripts/Build.ps1`.
 
 **[measured]** was run; **[inferred]** and **[guess]** are what they say.
 
@@ -89,3 +90,20 @@ each of eight wild places. Before, every run hung for up to 5.4 s; now 0.0 s in 
 * Here: `patches/port.patch` adds `tf_set_offer` (what a grab press takes: a block, a pole or something small), `tf_load_held` (what he holds, and where his hands
   have it, seen from his feet and heading), `tf_take_released` (what he let go of, thrown or not) and `tf_lose_load`.
 * Checked with `tf-fight <dll> <cache dir> BumbleBee <parts.json> grab` and `swing`.
+
+## 11. A host cannot fly the jet itself
+
+* Not a fault: `tf_carry_vehicle` was made for the ground car only and refused the air form.
+* Here: `patches/port-air.patch` takes flyers too. While the host says every tick where the jet is, the flight model rests, its hull and its sphere are out of the world, and the
+  engine is silent; four ticks without a word and it flies by itself again. `ground` is the position his state reports. Shot down, it falls by itself.
+* Checked with `tf-fly <dll> <cache dir> <map> <parts.json>`: at 70 m/s he is at most 1.9 m off **[measured]**.
+
+## 12. Nothing limits how fast he falls
+
+* From a height no level of the original has, he gets faster without end and in the end passes through the ground between two ticks **[measured: a fall from 600 m]**.
+* Here: 60 m/s at most, which he reaches after some 200 m; a rule of the host's, not the original's (`patches/port-air.patch`, `tf-bevy/src/actor.rs`).
+
+## 13. A pole swung by a tall character passes over small targets
+
+* Not a fault. Starscream's swing hits someone 1.8 m tall only some 11 m away; at 5 and 8 m it goes over them **[measured with `tf-fight ... swing`]**. BumbleBee's hits at all three.
+* Fix idea: a rule that lets the swing count down to the ground. Here: left as it is.

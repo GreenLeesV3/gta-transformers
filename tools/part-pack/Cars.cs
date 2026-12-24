@@ -62,6 +62,8 @@ sealed class GameCar
     public readonly List<Group> Groups = new();
     public readonly Dictionary<string, Texture> Textures = new();
     public readonly Dictionary<string, Matrix> Bones = new();
+    /// The names of the textures that are in its own files.
+    public readonly HashSet<string> Own = new();
 
     /// `near`: the finer model that GTA shows close by.
     public GameCar(RpfManager rpfs, string name, bool near = true)
@@ -72,7 +74,7 @@ sealed class GameCar
         var f = yft.Fragment;
         foreach (var file in new[] { "vehshare.ytd", name + ".ytd", name + "+hi.ytd" })
             if (Find(file) is { } e)
-                foreach (var t in rpfs.GetFile<YtdFile>(e)?.TextureDict?.Textures?.data_items ?? Array.Empty<Texture>()) Textures[t.Name.ToLowerInvariant()] = t;
+                foreach (var t in rpfs.GetFile<YtdFile>(e)?.TextureDict?.Textures?.data_items ?? Array.Empty<Texture>()) { Textures[t.Name.ToLowerInvariant()] = t; if (file != "vehshare.ytd") Own.Add(t.Name.ToLowerInvariant()); }
         foreach (var t in f.Drawable.ShaderGroup.TextureDictionary?.Textures?.data_items ?? Array.Empty<Texture>()) Textures[t.Name.ToLowerInvariant()] = t;
         // The inside's picture is shared between cars: whichever dictionary has it.
         foreach (var e in all.Where(e => e.NameLower.StartsWith("vehicles_") && e.NameLower.EndsWith("interior.ytd")))
@@ -138,6 +140,17 @@ sealed class GameCar
         int n = pairs.MaxBy(p => p.Item1).Item2;
         return ids != null && n < ids.Length ? ids[n] : n;
     }
+    /// The whole of it for the project's own picture tools: every group with its bone, and the textures it uses.
+    public void Picture(string file)
+    {
+        var used = Groups.SelectMany(g => g.Maps.Values).Concat(Own).Distinct().Where(Textures.ContainsKey).Select(n => (n, t: Textures[n])).Where(x => x.t.Format is TextureFormat.D3DFMT_DXT1 or TextureFormat.D3DFMT_DXT5 or TextureFormat.D3DFMT_A8);
+        File.WriteAllText(file, JsonSerializer.Serialize(new
+        {
+            textures = used.ToDictionary(x => x.n, x => new { w = x.t.Width, h = x.t.Height, rgb = Convert.ToBase64String(global::Textures.Pixels(x.t)) }),
+            groups = Groups.Select(g => new { bone = g.Bone, shader = g.Shader, paint = g.Paint, maps = g.Maps, p = g.P.SelectMany(v => new[] { v.X, v.Y, v.Z }), uv = g.Uv.SelectMany(v => new[] { v.X, v.Y }), i = g.Index }),
+            bones = Bones.ToDictionary(b => b.Key, b => new[] { b.Value.M41, b.Value.M42, b.Value.M43 }),
+        }));
+    }
     public void Describe()
     {
         foreach (var g in Groups.GroupBy(g => (g.Bone, g.Shader + $" paint {g.Paint} tint {g.Tint.X:0.00} {g.Tint.Y:0.00} {g.Tint.Z:0.00}", string.Join(",", g.Maps.Select(m => $"{m.Key}={m.Value}")))))
@@ -147,6 +160,7 @@ sealed class GameCar
             Console.WriteLine($"{g.Key.Bone,-18} {g.Key.Item2,-26} {g.Sum(x => x.Index.Count) / 3,5} t  {lo.X:0.00} {lo.Y:0.00} {lo.Z:0.00} .. {hi.X:0.00} {hi.Y:0.00} {hi.Z:0.00}  {g.Key.Item3}");
         }
         foreach (var t in Groups.SelectMany(g => g.Maps.Values).Distinct().Order()) Console.WriteLine(Textures.TryGetValue(t, out var x) ? $"  {t}: {x.Width}x{x.Height} {x.Format} {x.Levels}" : $"  {t}: NOT FOUND");
+        foreach (var t in Textures.Values.Where(t => !Groups.Any(g => g.Maps.ContainsValue(t.Name.ToLowerInvariant())) && Own.Contains(t.Name.ToLowerInvariant()))) Console.WriteLine($"  not used: {t.Name} {t.Width}x{t.Height} {t.Format}");
         foreach (var (n, m) in Bones.Where(b => b.Key.StartsWith("wheel") || b.Key.StartsWith("seat_d"))) Console.WriteLine($"  bone {n} {m.M41:0.000} {m.M42:0.000} {m.M43:0.000}");
     }
 }

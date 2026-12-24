@@ -49,6 +49,7 @@ fn all() -> i32 {
     models.extend(pack["cars"][&a[2]]["gone"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)));
     let mut f = F { l, t: 0, targets: vec![], solid: false, focus: [None; 2], blasts: vec![], trace: vec![], meshes: BTreeSet::new(), models, unknown: BTreeSet::new(), aim: None, hits: vec![], shots: vec![] };
     f.run(60, 0);
+    let fists = tf_host::body::Body::of(&a[2]).fists;
     let mut bad = 0;
     let mut ok = |what: String, good: bool| { println!("  {} {what}", if good { "ok  " } else { "FAIL" }); bad += i32::from(!good) };
     match a[4].as_str() {
@@ -56,7 +57,7 @@ fn all() -> i32 {
             f.home();
             // GTA axes: he looks along -Y. As in the game: his blows go for the nearest one.
             let someone = fight::Someone { id: 1, middle: Vec3::new(x, -y, 0.9), half: if car { 0.7 } else { 0.9 }, radius: if car { 1. } else { 0.35 }, ahead: Vec3::X * if car { 1.4 } else { 0. }, solid: car, near: true };
-            f.targets = someone.targets(Vec3::ZERO).collect();
+            f.targets = someone.targets(Vec3::ZERO, fists).collect();
             f.focus[1] = Some(tf_host::space::to_tf(someone.middle));
             let mut first = 0;
             for k in 0..60 { f.step(if k % 12 < 6 { button::ATTACK } else { 0 }); if first == 0 && !f.hits.is_empty() { first = k } }
@@ -105,26 +106,26 @@ fn all() -> i32 {
             }
         },
         // With a post in his hands the strike button swings it.
-        "swing" => for half in [1.5f32, 3., 4.5] {
+        "swing" => for (half, away) in [1.5f32, 3., 4.5].into_iter().flat_map(|h| [5f32, 8., 11.].map(|a| (h, a))) {
             f.home();
             f.l.set_offer(Some((2, 77, [0., 0.5, 3.5], half))).unwrap();
             f.run(3, 0); f.run(4, button::GRAB); f.run(70, 0);
             f.l.set_offer(None).unwrap();
-            let someone = fight::Someone { id: 1, middle: Vec3::new(0., -5., 0.9), half: 0.9, radius: 0.35, ahead: Vec3::ZERO, solid: false, near: true };
-            f.targets = someone.targets(Vec3::ZERO).collect();
+            let someone = fight::Someone { id: 1, middle: Vec3::new(0., -away, 0.9), half: 0.9, radius: 0.35, ahead: Vec3::ZERO, solid: false, near: true };
+            f.targets = someone.targets(Vec3::ZERO, fists).collect();
             f.focus[1] = Some(tf_host::space::to_tf(someone.middle));
             f.hits.clear();
             let mut phases = BTreeSet::new();
             for k in 0..120 { phases.insert(text(&f.step(if k % 30 < 4 { button::ATTACK } else { 0 }).phase)); }
             let out = f.l.take_released().unwrap();
-            ok(format!("a post of {:.0} m: {} hits, damage {:?}, {phases:?}, let go {out:?}", half * 2., f.hits.len(), f.hits.iter().map(|h| h.damage).collect::<Vec<_>>()), !f.hits.is_empty() && out.is_empty());
+            ok(format!("a post of {:.0} m, someone {away} m away: {} hits, damage {:?}, {phases:?}, let go {out:?}", half * 2., f.hits.len(), f.hits.iter().map(|h| h.damage).collect::<Vec<_>>()), !f.hits.is_empty() && out.is_empty());
             f.run(6, button::TRANSFORM); f.run(60, 0);
             f.l.take_released().unwrap();
         },
         "bump" => {
             f.home();
             let car = fight::Someone { id: 1, middle: Vec3::new(0., -9., 0.7), half: 0.7, radius: 1., ahead: Vec3::X * 1.4, solid: true, near: false };
-            f.targets = car.targets(Vec3::ZERO).collect();
+            f.targets = car.targets(Vec3::ZERO, fists).collect();
             f.l.set_camera(Some(&Camera { position: [0., 5., -10.], rotation: glam::Quat::from_rotation_y(std::f32::consts::PI).to_array(), fov: 0.9 })).unwrap();
             for _ in 0..90 {
                 f.l.set_targets(&f.targets).unwrap(); f.l.set_input(&Input { left: [0., 1.], ..Default::default() }).unwrap(); f.l.advance(1. / 30.).unwrap();
@@ -139,7 +140,7 @@ fn all() -> i32 {
             for at in [Vec3::new(0., 0.9, 4.), Vec3::new(1., 0.9, 25.), Vec3::new(-10., 12., 60.), Vec3::new(12., 1., -8.)] {
                 f.home();
                 f.aim = Some(at); f.solid = how == 0;
-                if how > 0 { f.targets = fight::Someone { id: 1, middle: tf_host::space::to_gta(at), half: 0.7, radius: 1., ahead: Vec3::X * 1.4, solid: true, near: false }.targets(Vec3::ZERO).collect(); }
+                if how > 0 { f.targets = fight::Someone { id: 1, middle: tf_host::space::to_gta(at), half: 0.7, radius: 1., ahead: Vec3::X * 1.4, solid: true, near: false }.targets(Vec3::ZERO, fists).collect(); }
                 if how > 1 { f.focus[0] = Some(at); }
                 let start = f.t; let mut first = 0;
                 for _ in 0..90 { f.step(b); if first == 0 && !f.shots.is_empty() { first = f.t - start } }

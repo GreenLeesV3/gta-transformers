@@ -2,7 +2,7 @@
 use crate::config::Config;
 use crate::controls::Keys;
 use crate::natives::{Natives, Vector, f, hash as h};
-use crate::script::{Link, Model, Pictures, Script};
+use crate::script::{Link, Model, Part, Pictures, Script};
 use glam::{Quat, Vec3};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet, HashMap};
@@ -244,11 +244,11 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
     (g, n)
 }
 /// The engine, played by the test: it answers what is asked, at once.
-struct Played { jobs: Receiver<Job>, events: Sender<Event>, at: Vec3, frames: usize, parts: Vec<(u32, Pose)>, stopped: usize, speed: f32, fall: f32, asleep: u32, changes: usize, told: f64, form: Form, turn: f64, carried: Option<Carried>, others: usize, hurt: Vec<usize>, blows: Vec<Blow>, blasts: Vec<Blast>, sheets: Vec<Sheet>, seen: Around, load: Option<Load>, released: Vec<(i32, bool)> }
+struct Played { who: Vec<String>, jobs: Receiver<Job>, events: Sender<Event>, at: Vec3, frames: usize, parts: Vec<(u32, Pose)>, stopped: usize, speed: f32, fall: f32, asleep: u32, changes: usize, told: f64, form: Form, turn: f64, carried: Option<Carried>, others: usize, hurt: Vec<usize>, blows: Vec<Blow>, blasts: Vec<Blast>, sheets: Vec<Sheet>, seen: Around, load: Option<Load>, released: Vec<(i32, bool)> }
 fn engine() -> (Played, Link) {
     let (tx, jobs) = sync_channel(32);
     let (events, rx) = channel();
-    (Played { jobs, events, at: Vec3::ZERO, frames: 0, parts: vec![], stopped: 0, speed: 0., fall: 0., asleep: 0, changes: 0, told: 0., form: Form::Robot, turn: 0., carried: None, others: 0, hurt: vec![], blows: vec![], blasts: vec![], sheets: vec![], seen: Around::default(), load: None, released: vec![] }, Link::new((tx, rx)))
+    (Played { who: vec![], jobs, events, at: Vec3::ZERO, frames: 0, parts: vec![], stopped: 0, speed: 0., fall: 0., asleep: 0, changes: 0, told: 0., form: Form::Robot, turn: 0., carried: None, others: 0, hurt: vec![], blows: vec![], blasts: vec![], sheets: vec![], seen: Around::default(), load: None, released: vec![] }, Link::new((tx, rx)))
 }
 impl Played {
     fn answer(&mut self) {
@@ -256,6 +256,7 @@ impl Played {
         while let Ok(j) = self.jobs.try_recv() {
             let frame = |s: &Self, epoch| Event::Frame(Box::new(Frame { epoch, position: s.at, safe: s.at, parts: s.parts.clone(), ..Default::default() }));
             let _ = match j {
+                Job::Become(role) => { self.who.push(role.character); Ok(()) }
                 Job::Load => self.events.send(Event::Ready { seconds: 1. }),
                 Job::Start { epoch, at, .. } => { self.at = at; self.events.send(frame(self, epoch)) }
                 Job::Frame { epoch, time, dt, input, carried, around, .. } => {
@@ -618,6 +619,77 @@ fn a_car_in_the_air_keeps_flying() {
     p.press(60);
     let car = p.car().unwrap();
     assert!(p.g.borrow().seat.is_some() && car.speed.abs_diff_eq(Vec3::new(20., 0., 4.), 0.1), "{}", car.speed);
+    p.tick(true);
+    p.whole();
+}
+/// BumbleBee and Starscream, as from the pack.
+fn both() -> Vec<Part> {
+    [("BumbleBee", "tf_b", [0.1, 0.]), ("Starscream", "tf_s", [2.3, 0.7])].into_iter().map(|(name, model, offset)| Part { name: name.into(), models: vec![Model { name: "tf_a".into(), count: 1 }, Model { name: model.into(), count: 20 }], gone: vec![], dictionary: "tfx".into(), pictures: vec!["one".into()], offset, voice: None }).collect()
+}
+#[test]
+fn a_plane_is_flown_by_gta_and_the_player_comes_down_to_the_street() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    p.s.cast(both(), 1);
+    (p.e.speed, p.e.fall) = (0., 3.);
+    p.begin();
+    assert_eq!(p.e.who, ["Starscream"]);
+    // Under a bridge he does not take off.
+    p.g.borrow_mut().ceiling = true;
+    p.press(30);
+    assert!(p.g.borrow().seat.is_none() && p.g.borrow().said.last().unwrap().contains("take off"));
+    p.g.borrow_mut().ceiling = false;
+    p.run(3);
+    p.press(60);
+    let id = p.g.borrow().seat.expect("he is the plane");
+    let plane = p.car().unwrap();
+    assert!(plane.visible && plane.speed.y >= 55. && p.parts() == 0, "fast enough to fly: {}", plane.speed);
+    // The library's jet follows, by as much as the pack says.
+    p.g.borrow_mut().things.get_mut(&id).unwrap().speed = Vec3::ZERO;
+    p.run(5);
+    let at = p.car().unwrap().at;
+    assert!(p.e.carried.is_some_and(|c| (at - c.ground).abs_diff_eq(Vec3::new(0., 2.3, 0.7), 1e-3)), "{:?} {at}", p.e.carried);
+    // High up it is shot to pieces: he is the robot again, and gets a new one.
+    p.g.borrow_mut().things.get_mut(&id).unwrap().at.z = 500.;
+    p.run(3);
+    p.g.borrow_mut().things.get_mut(&id).unwrap().health = 0;
+    p.run(60);
+    assert!(p.parts() > 0 && !p.g.borrow().things.contains_key(&id));
+    p.run(60);
+    p.press(60);
+    assert!(p.g.borrow().seat.is_some_and(|new| new != id));
+    // The player ends on the ground.
+    p.g.borrow_mut().moves = true;
+    p.tick(true);
+    p.run(3);
+    p.whole();
+    assert!((p.g.borrow().things[&PED].at.z - 31.).abs() < 1.1, "{}", p.g.borrow().things[&PED].at);
+}
+#[test]
+fn the_other_key_brings_the_next_one() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    p.s.cast(both(), 0);
+    // While nobody is there it only says who is next.
+    p.s.next(p.now);
+    p.run(30);
+    assert!(p.s.off() && p.g.borrow().said.last().unwrap().contains("Starscream"));
+    p.begin();
+    assert_eq!(p.e.who.last().unwrap(), "Starscream");
+    p.press(60);
+    // In place of the one who is there, even while he flies; and round to the first again.
+    for name in ["BumbleBee", "Starscream"] {
+        p.s.next(p.now);
+        p.whole();
+        p.run(40);
+        assert!(p.s.active() && p.e.who.last().unwrap() == name, "{:?}", p.e.who);
+        assert!(p.parts() > 0);
+    }
+    // The key to end it ends it.
+    p.s.next(p.now);
+    p.tick(true);
+    p.tick(true);
+    p.run(200);
     p.tick(true);
     p.whole();
 }

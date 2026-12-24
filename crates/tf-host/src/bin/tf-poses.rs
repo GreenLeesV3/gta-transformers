@@ -1,4 +1,5 @@
 //! `tf-poses <dll> <cache dir> <character> <out.json>`: where every part stands as a robot, at both ends of a change of form, and as a car.
+//! `height`: how high above that ground the place is that the library reports for him, at each of them.
 //! For tools/part-pack: parts that lie on each other at those moments are the same piece. GTA axes, from the ground under him, facing +Y.
 use glam::{Mat4, Quat};
 use serde_json::json;
@@ -16,6 +17,8 @@ fn main() -> Result<(), String> {
     let ground = [[[-s, 0., -s], [-s, 0., s], [s, 0., s]], [[-s, 0., -s], [s, 0., s], [s, 0., -s]]];
     lib.set_world(&ground.map(|vertices| Triangle { vertices, class: terrain::TARMAC })).map_err(run)?;
     let (mut draws, mut matrices): (Vec<Draw>, Vec<[f32; 16]>) = (vec![], vec![]);
+    let height = || lib.state().map(|s| json!(space::to_gta(s.position.into()).z)).map_err(run);
+    let mut heights = serde_json::Map::new();
     let mut look = || -> Result<serde_json::Value, String> {
         lib.draws(&mut draws, &mut matrices).map_err(run)?;
         let st = lib.state().map_err(run)?;
@@ -47,24 +50,27 @@ fn main() -> Result<(), String> {
     poses.insert("robot".into(), look()?);
     for (first, last, rest) in [("leaves_robot", "becomes_car", "car"), ("leaves_car", "becomes_robot", "robot_again")] {
         // Tick by tick: the first and the last moment between the two forms.
-        let (mut seen, mut before) = (false, serde_json::Value::Null);
+        let (mut seen, mut before, mut high) = (false, serde_json::Value::Null, serde_json::Value::Null);
         for k in 0..240 {
             step(1. / 60. + 1e-4, if k < 6 { button::TRANSFORM } else { 0 }, true)?;
             // Only the model made for changing counts: it is both forms in one.
             let changing = text(&lib.state().map_err(run)?.model).ends_with("Tran");
             if changing {
-                before = look()?;
+                (before, high) = (look()?, height()?);
                 if !seen { poses.insert(first.into(), before.clone()); }
                 seen = true;
             } else if seen { break }
         }
         if !seen { return Err(format!("{first}: he did not change")) }
         poses.insert(last.into(), before);
+        heights.insert(last.into(), high);
         // Wheels and lamps come from a thread of the library, in real time.
         step(if rest == "car" { 6. } else { 3. }, 0, true)?;
         poses.insert(rest.into(), look()?);
+        heights.insert(rest.into(), height()?);
     }
+    poses.insert("height".into(), json!(heights));
     lib.close().map_err(run)?;
-    for (n, l) in &poses { println!("{n}: {} parts", l.as_array().map_or(0, Vec::len)) }
+    for (n, l) in &poses { println!("{n}: {}", l.as_array().map_or(l.to_string(), |l| format!("{} parts", l.len()))) }
     std::fs::write(out, serde_json::to_vec(&poses).unwrap()).map_err(|e| e.to_string())
 }

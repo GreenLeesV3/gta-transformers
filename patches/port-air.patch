@@ -1,0 +1,129 @@
+diff --git a/crates/tf-bevy/src/actor.rs b/crates/tf-bevy/src/actor.rs
+index ad637ea..8c30584 100644
+--- a/crates/tf-bevy/src/actor.rs
++++ b/crates/tf-bevy/src/actor.rs
+@@ -110,6 +110,8 @@ pub struct Control {
+     pub host_blasts: Vec<super::host::Blast>,
+     /// The host drives the car: its own engine is heard, not this one.
+     pub host_drives: bool,
++    /// The host flies the jet or helicopter: for so many more ticks the flight model rests.
++    pub host_flies: u8,
+     pub position: Vec3,
+     pub motion: tf_core::locomotion::GroundMotion,
+     pub heading: f32,
+@@ -886,9 +888,36 @@ impl Control {
+         self.scale
+     }
+     /// For a host that drives the vehicle form itself: the ground car on `ground` (the point under it), turned
+-    /// (identity = facing +Z, upright) and moving at `velocity`. False when he is not a ground car.
++    /// (identity = facing +Z, upright) and moving at `velocity`. A jet or helicopter goes to `ground` itself, the
++    /// place its state reports. False when he has no vehicle form.
+     pub fn carry_vehicle(&mut self, ground: Vec3, rotation: Quat, velocity: Vec3) -> bool {
+         if self.phase != "vehicle" { return false }
++        if let Some((spec, mut air)) = self.flight {
++            // Shot down: the wreck falls by itself.
++            if self.air_crash.is_some() { return true }
++            let mirror = super::driving::mirror;
++            let (up, forward) = (mirror(rotation * Vec3::Y), mirror(rotation * Vec3::Z));
++            let right = up.cross(forward);
++            let o = self.vehicle_offset;
++            air.position = mirror(ground) - right * o.x - up * o.y - forward * o.z;
++            air.previous_position = air.position;
++            air.velocity = mirror(velocity);
++            air.last_velocity = air.velocity;
++            air.speed = velocity.length();
++            air.heading = forward.with_y(0.0).normalize_or(air.heading);
++            air.forward = air.heading;
++            air.right = Vec3::Y.cross(air.heading);
++            air.target_y = air.position.y;
++            (air.pitch, air.bank, air.pitch_target, air.bank_target, air.boosting) = (0.0, 0.0, 0.0, 0.0, false);
++            let p = air.position;
++            let hull = [right.x, right.y, right.z, 0.0, up.x, up.y, up.z, 0.0, forward.x, forward.y, forward.z, 0.0, p.x, p.y, p.z, 1.0];
++            let (turn, origin, heading) = super::driving::placement(&hull, o);
++            (self.position, self.heading, self.car_rotation) = (origin, heading, Some(turn));
++            self.air_body = Some(mirror(p));
++            self.flight = Some((spec, air));
++            self.host_flies = 4;
++            return true;
++        }
+         let (Some(mut sim), Some(world)) = (self.car.take(), self.car_world.clone()) else { return false };
+         let mirror = super::driving::mirror;
+         // The reset finds the height of the resting body over its ground.
+@@ -2386,13 +2415,23 @@ pub fn control(
+             // While crashing the flight model does not run (A+0xa2c |= 0x10: the matrix follows the hull).
+             let crashing = state.air_crash.is_some();
+             // Out of flight or crashing: the flying hull leaves the world (0x42b4f0) [the crash body is its own].
+-            if (state.flight.is_none() || crashing) && state.air_hull_placed {
++            // The host flies: it goes where `carry_vehicle` put it, and nothing of it is left in this world to touch anything.
++            let carried = state.host_flies > 0 && state.phase == "vehicle" && !crashing;
++            state.host_flies = state.host_flies.saturating_sub(1);
++            if carried {
++                state.air_nose_transform = false;
++                if let (Some(id), true, Some(w)) = (state.air_sphere, state.air_sphere_placed, props.as_mut().and_then(|p| p.world.as_mut()).map(|(w, _)| w)) {
++                    super::props::park_body(w, id);
++                }
++                state.air_sphere_placed = false;
++            }
++            if (state.flight.is_none() || crashing || carried) && state.air_hull_placed {
+                 if let (Some(id), Some(w)) = (state.air_hull, props.as_mut().and_then(|p| p.world.as_mut()).map(|(w, _)| w)) {
+                     super::props::park_body(w, id);
+                 }
+                 state.air_hull_placed = false;
+             }
+-            if let Some((spec, mut air)) = state.flight.filter(|_| !crashing) {
++            if let Some((spec, mut air)) = state.flight.filter(|_| !crashing && !carried) {
+                 // AI flyer: CarDrive on an air vehicle sets the scripted goal (0x43f350 -> 0x41c250:
+                 // arrival 1 m past the goal on the line of approach); the follower flies it.
+                 if let Some(mut br) = state.bombing_run.take().filter(|_| state.ai) {
+@@ -3691,6 +3730,11 @@ pub fn apply_root_motion(mut state: ResMut<Control>, preview: Res<Preview>, time
+             }
+         }
+     }
++    // HOST RULE, not native: the original never lets anyone fall further than its own levels are deep. From a jet high over a
++    // city he would get faster without end, and pass through the ground.
++    if physical && let Some(m) = state.mover.as_mut() {
++        m.velocity.y = m.velocity.y.max(-60.0);
++    }
+     if physical {
+         // Climb: jump_on_roof's planar root carries the vault past its planned end (suburbs1 rows 3518-3530).
+         let ordinary_root = matches!(state.phase.as_str(), "robot" | "climb" | "attack" | "block" | "counter" | "dodge" | "recoil" | "special" | "pickup"
+diff --git a/crates/tf-bevy/src/audio.rs b/crates/tf-bevy/src/audio.rs
+index f051fdf..47b8fff 100644
+--- a/crates/tf-bevy/src/audio.rs
++++ b/crates/tf-bevy/src/audio.rs
+@@ -516,7 +516,7 @@ pub fn update(
+         }
+     }
+     let mut loop_requests = std::mem::take(&mut control.loops_wanted);
+-    if control.host_drives && control.car.is_some() {
++    if (control.host_drives && control.car.is_some()) || control.host_flies > 0 {
+         loop_requests.retain(|r| r.emitter != "vehicle");
+     }
+     let silent = volume() <= 0.0;
+diff --git a/crates/tf-capi/include/tf_characters.h b/crates/tf-capi/include/tf_characters.h
+index fd5cbfd..979780f 100644
+--- a/crates/tf-capi/include/tf_characters.h
++++ b/crates/tf-capi/include/tf_characters.h
+@@ -182,7 +182,8 @@ int32_t tf_set_volume(float volume);            /* 0 to 1, from any thread; at 0
+ int32_t tf_heal(float amount);
+ 
+ int32_t tf_teleport(float x, float y, float z, float heading);
+-/* The ground car where the host drives it: the point under it, quaternion x y z w (identity = facing +Z), velocity. */
++/* His vehicle where the host moves it: a car (the point under it) or a flyer (his reported position), quaternion x y z w (identity = facing +Z),
++   velocity. Said every tick; a flyer not told for four ticks flies by himself again. A flyer that crashes falls by himself. */
+ int32_t tf_carry_vehicle(const float position[3], const float rotation[4], const float velocity[3]);
+ int32_t tf_change_character(const char *character);
+ int32_t tf_damage_player(const char *impact, float x, float y, float z); /* from a point */
+diff --git a/crates/tf-capi/src/lib.rs b/crates/tf-capi/src/lib.rs
+index 1f75f7d..f2bd111 100644
+--- a/crates/tf-capi/src/lib.rs
++++ b/crates/tf-capi/src/lib.rs
+@@ -540,7 +540,7 @@ pub unsafe extern "C" fn tf_carry_vehicle(position: *const f32, rotation: *const
+         let r = Quat::from_slice(r);
+         if r.length_squared() < 1e-6 { return fail(TF_BAD_ARGUMENT, "the rotation is zero") }
+         let done = s.app().world_mut().resource_mut::<tf_bevy::actor::Control>().carry_vehicle(Vec3::from_slice(p), r.normalize(), Vec3::from_slice(v));
+-        if done { Ok(TF_OK) } else { fail(TF_BAD_ARGUMENT, "he is not in a ground vehicle's form") }
++        if done { Ok(TF_OK) } else { fail(TF_BAD_ARGUMENT, "he is not in his vehicle form") }
+     })
+ }
+ 

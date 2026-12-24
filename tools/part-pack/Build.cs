@@ -19,13 +19,14 @@ static class Build
 
     sealed record Model(string Name, string Dictionary, byte[] Data, float[] Min, float[] Max);
 
+    /// GTA's vehicle for a character, and its two paints.
+    public sealed record Look(string Model, byte[] Paint, byte[] Stripes);
+
     // exports: folders written by tf-export, one per character. dlclist: the game's own, extracted.
-    // carName: GTA's car for them, put on them as kits/<character>.json says; read from the game's archives, painted `paint`.
-    public static void Run(string output, string dlclist, string[] exports, string? game = null, string? carName = null, byte[]? paint = null, byte[]? stripes = null, string kits = "")
+    // looks: GTA's vehicle for each of them, put on him as kits/<character>.json says; read from the game's archives.
+    public static void Run(string output, string dlclist, string[] exports, string? game, Dictionary<string, Look> looks, string kits)
     {
-        var archives = game == null || carName == null ? null : Survey.OpenGame(game);
-        var car = archives == null ? null : new GameCar(archives, carName!);
-        var far = archives == null ? null : new GameCar(archives, carName!, false);
+        var archives = game == null || looks.Count == 0 ? null : Survey.OpenGame(game);
         var cars = new SortedDictionary<string, object>();
         var effects = new SortedDictionary<string, object>();
         RpfManager.IsGen9 = true;
@@ -38,18 +39,23 @@ static class Build
             var root = doc.RootElement;
             var character = root.GetProperty("character").GetString()!;
             var dictionary = "tfp_" + character.ToLowerInvariant();
-            var textures = new Textures(folder, root.GetProperty("textures"), car == null ? null : paint, stripes);
+            var look = archives == null ? null : looks.GetValueOrDefault(character);
+            var recipe = Path.Combine(kits, character + ".json");
+            if (!File.Exists(recipe)) look = null;
+            using var known = look == null ? null : JsonDocument.Parse(File.ReadAllBytes(recipe));
+            var painted = known?.RootElement.TryGetProperty("painted", out var w) == true ? w.EnumerateArray().Select(v => v.GetSingle()).ToArray() : null;
+            var textures = new Textures(folder, root.GetProperty("textures"), look?.Paint, look?.Stripes, painted);
             var parts = root.GetProperty("parts").EnumerateArray().Select(Read).ToList();
             var mine = new List<object>();
-            var recipe = Path.Combine(kits, character + ".json");
-            if (car != null && File.Exists(recipe))
+            if (look != null)
             {
-                var kit = new Kit(car, far!, Plate, parts, Path.Combine(folder, "poses.json"), recipe, textures);
+                var kit = new Kit(new GameCar(archives!, look.Model), new GameCar(archives!, look.Model, false), Plate, parts, Path.Combine(folder, "poses.json"), recipe, textures);
                 if (Environment.GetEnvironmentVariable("KIT_SURVEY") is { } panels) { kit.Survey(panels.Split(' ')); return; }
                 var before = parts.Select(p => p.Name).ToList();
                 kit.Run();
                 var gone = before.Except(parts.Select(p => p.Name)).ToList();
-                cars[character] = new { model = carName, forward = kit.Forward, paint = paint!.Select(b => (int)b), stripes = stripes!.Select(b => (int)b), gone };
+                var (paint, stripes) = (look.Paint.Select(b => (int)b), look.Stripes.Select(b => (int)b));
+                cars[character] = kit.Flies ? new { model = look.Model, flies = true, forward = kit.Forward, up = kit.Up, paint, stripes, gone } : new { model = look.Model, forward = kit.Forward, paint, stripes, gone };
             }
             foreach (var p in parts) foreach (var g in p.Geos) g.Shader = g.Look == null ? textures.Shader(p.Source) : textures.Shader(g.Look);
             if (Environment.GetEnvironmentVariable("KIT_PREVIEW") != null) Preview(Path.Combine(folder, "preview.json"), parts, textures);

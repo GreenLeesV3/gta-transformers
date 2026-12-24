@@ -61,7 +61,7 @@ fn export(lib: &Library, character: &str, out: &Path) -> Result<(), String> {
             let s = lib.state().map_err(run)?;
             let ahead = glam::Quat::from_array(s.rotation) * glam::Vec3::Z * if buttons & b::ATTACK != 0 { 3. } else { 15. } + glam::Vec3::from(s.position);
             let someone = fight::Someone { id: 1, middle: tf_host::space::to_gta(ahead) + glam::Vec3::Z, half: 1., radius: 1., ahead: glam::Vec3::ZERO, solid: true, near: true };
-            lib.set_targets(&someone.targets(glam::Vec3::ZERO).collect::<Vec<_>>()).map_err(run)?;
+            lib.set_targets(&someone.targets(glam::Vec3::ZERO, tf_host::body::Body::of(character).fists).collect::<Vec<_>>()).map_err(run)?;
             lib.set_aim(Some((ahead + glam::Vec3::Y).to_array()), true).map_err(run)?;
         }
         lib.set_input(&Input { buttons, left, right: still }).map_err(run)?;

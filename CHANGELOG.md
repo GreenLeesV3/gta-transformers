@@ -2,6 +2,8 @@
 
 ## Since 0.1.0
 
+* **Starscream.** GTA's Raiju is his jet, flown by GTA; its wings, fins, nozzles, stars and paint are on the robot. He changes in the air, falls, lands on his feet
+  or becomes the jet again. F10 brings the next character. Not played in the game yet.
 * He picks up people, vehicles and loose things, carries them over his head and throws them; posts can be swung.
   What is fixed to the ground breaks loose, and people hang limp from his hand.
 * The police can no longer arrest him, which used to end the robot.

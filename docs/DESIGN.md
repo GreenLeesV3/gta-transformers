@@ -110,6 +110,18 @@ and the robot wears that vehicle's textures so both forms belong together.
 * **Online-only cars.** Their models are already in everyone's game files. Story mode can remove such a car, so
   the car is marked as a mission entity and guarded; if it still disappears, he returns to robot form, never to nothing.
 
+## Starscream, and a plane
+
+* **Which plane.** `raiju`, chosen from side-by-side pictures of GTA's jets: two tail fins, two nozzles and the cut of the wings are the F-22's.
+* **As with the car,** GTA's plane flies and the library is carried along (`tf_carry_vehicle`, LIBRARY-ISSUES 11). It takes over in the air, with at least 55 m/s **[guessed]**.
+  The Raiju's middle and his jet's differ by 2.31 m along and 0.70 m up; the pack says so **[measured]**.
+* **Look** (`kits/Starscream.json`): the plane's skin goes to the panels that fold; on the robot its wings, fins and nozzles take the place of his own. `ways` in a
+  kit says how a piece of the plane is turned to lie on him, `straight` keeps round nozzles round.
+* **Coming down.** He falls 600 m in 10 s at no more than 60 m/s, lands on the street, and can be the jet again on the way **[measured with `tf-fly`]**.
+* **Two in one pack.** Every character has his own models, pictures and measures (`tf-host/src/body.rs`: height, width, reach, where his shots begin). The library holds one
+  session at a time, so F10 closes one and opens the other.
+* **Not solved:** a post he swings passes over people nearer than about 11 m. The swing is the original's, for enemies of his own size.
+
 ### Beside it: a mod that brings every Online vehicle to story mode
 
 **All MP Vehicles in SP** by andre500 (sruckstar), checked in December 2026 **[source]**:
@@ -191,4 +203,4 @@ and the robot wears that vehicle's textures so both forms belong together.
 
 ## Not there yet
 
-Other characters (each needs its own parts pack and a car), flight, shooting as a car, marks on the ground.
+More characters (each needs his kit, vehicle and measures), shooting as a car, marks on the ground.

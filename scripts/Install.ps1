@@ -120,4 +120,4 @@ foreach ($set in $loaders, $own) {
 }
 if (Test-Path -LiteralPath $Voice) { & "$PSScriptRoot/Voice-Pack.ps1" -From $Voice -To (Join-Path $GtaRoot 'GtaTransformers') }
 "Installed for GTA V Enhanced $version."
-'Start Story Mode with BattlEye off, stand outdoors and press F9. To remove everything: scripts/Install.ps1 -Uninstall'
+'Start Story Mode with BattlEye off, stand outdoors and press F9; F10 brings the next character. To remove everything: scripts/Install.ps1 -Uninstall'

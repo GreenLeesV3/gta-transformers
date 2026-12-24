@@ -7,6 +7,7 @@ use crate::grab::Grab;
 use crate::natives::{Natives, b, f, hash as h, i, joaat};
 use glam::{Vec3, Vec3Swizzles};
 use tf_host::abi::{Input, button};
+use tf_host::body::Body;
 use tf_host::engine::{Form, Frame, View};
 use tf_host::fight::{Around, Blast};
 
@@ -16,8 +17,8 @@ const PLENTY: i32 = 20_000;
 const REACH: f32 = 13.;
 /// A lock is given up this far away.
 const LOST: f32 = SIGHT + 10.;
-/// How fast his shots fly, gun and plasma (m/s) **[measured with `tf-fight`, about]**.
-const FLIGHT: [f32; 2] = [40., 200.];
+/// His gun's shots reach no further than this around the place they hit. The original's Starscream has 7.5 m, too many bystanders in GTA's streets.
+const SPLASH: f32 = 2.5;
 /// What an explosion beside the car counts for.
 const BLAST: f32 = 300.;
 /// Seconds before he can be thrown off his feet again **[he lies for 1.5 to 2.6 s, measured]**.
@@ -27,13 +28,12 @@ const ASSAULT: u64 = 13;
 /// The unseen bullets of his gun: whose rules they follow, and what one takes from a person **[guessed]**.
 const BULLET: &str = "WEAPON_COMBATMG";
 const BULLET_DAMAGE: i32 = 75;
-/// GTA's number for a grenade's explosion.
-const GRENADE: u64 = 0;
 
 /// How the player was, to be given back.
 struct Before { health: i32, most: i32, armour: i32 }
 pub struct Fight {
     on: bool,
+    body: Body,
     before: Option<Before>,
     /// The health GTA lets him have: what is missing from it was a hit.
     full: i32,
@@ -75,7 +75,7 @@ impl Fight {
     pub fn new(n: &Natives, config: &Config, ped: i32, parts: impl Iterator<Item = i32>, now: f64) -> Self {
         let p = i(ped);
         let mut me = Self {
-            on: config.fight, before: None, full: 0, asked: false, crowd: Crowd::default(), grab: Grab::new(parts), goal: (Vec3::ZERO, Vec3::ZERO), lock: None, strike: None, held: 0, enemies: vec![], hurt: vec![],
+            on: config.fight, body: config.body, before: None, full: 0, asked: false, crowd: Crowd::of(config.body), grab: Grab::new(parts), goal: (Vec3::ZERO, Vec3::ZERO), lock: None, strike: None, held: 0, enemies: vec![], hurt: vec![],
             struck: -9., fired: -9., hit: now, thrown: -9., blast: -9., reported: -9., on_someone: false, aim: false, bar: 1., notes: vec![],
         };
         if !me.on { return me }
@@ -126,7 +126,7 @@ impl Fight {
             })
         }).collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let head = at + Vec3::Z * 4.5;
+        let head = at + Vec3::Z * self.body.tall * 0.8;
         found.iter().take(6).find(|(_, o)| n.seen(head, o.at + Vec3::Z * 0.3, ped).is_none_or(|(p, id)| id == o.id || p.distance(o.at) < o.size.max_element() + 1.)).map(|(_, o)| o.id)
     }
     /// Whom a blow is meant for: the nearest one where he is told to go, or where he looks.
@@ -190,7 +190,7 @@ impl Fight {
         around.others = self.crowd.others([self.lock, self.strike], |o| striking && o.at.distance(at.position) < REACH);
         if let Some(o) = lock.and_then(|id| self.crowd.get(id)) {
             // Where it will be when the shot arrives.
-            let flight = FLIGHT[usize::from(input.buttons & button::R1 != 0)];
+            let flight = self.body.shots[usize::from(input.buttons & button::R1 != 0)];
             let v = n.vector(h::GET_ENTITY_VELOCITY, &[i(o.id)]);
             self.goal = (o.at, if v.is_finite() { v } else { Vec3::ZERO });
             let to = o.at + if v.is_finite() { v * (o.at.distance(at.position) / flight).min(1.5) } else { Vec3::ZERO };
@@ -284,8 +284,9 @@ impl Fight {
             if blast.slot == 0 { self.bullet(n, ped, *blast, frame, p); continue }
             match bangs.iter_mut().find(|b| b.0.distance(p) < blast.radius) { Some(b) => b.2 += 1, None => bangs.push((p, blast.radius, 1)) }
         }
+        let (kind, strength) = self.body.blast;
         for (p, _, pellets) in bangs.into_iter().take(6) {
-            n.call(h::ADD_OWNED_EXPLOSION, &[i(ped), f(p.x), f(p.y), f(p.z), GRENADE, f((0.15 + pellets as f32 * 0.12).min(1.)), b(false), b(true), f(0.)]);
+            n.call(h::ADD_OWNED_EXPLOSION, &[i(ped), f(p.x), f(p.y), f(p.z), kind, f((strength + (pellets - 1) as f32 * 0.12).min(1.)), b(false), b(true), f(0.)]);
         }
         for blow in &frame.blows {
             if !n.exists(blow.id) || blow.id == ped { continue }
@@ -319,7 +320,7 @@ impl Fight {
         let shoot = |from: Vec3, to: Vec3| { n.call(h::SHOOT_SINGLE_BULLET_BETWEEN_COORDS, &[f(from.x), f(from.y), f(from.z), f(to.x), f(to.y), f(to.z), i(BULLET_DAMAGE), 1, joaat(BULLET), i(ped), b(false), b(true), f(-1.)]); };
         let mut hit = 0;
         for o in &self.crowd.near {
-            let reach = blast.radius + o.size.x;
+            let reach = blast.radius.min(SPLASH) + o.size.x;
             if hit == 3 || o.at.distance(p) > reach + o.size.y || !n.exists(o.id) { continue }
             let now = n.vector(h::GET_ENTITY_COORDS, &[i(o.id), 1]);
             // From just outside of it, from where the shot went off.

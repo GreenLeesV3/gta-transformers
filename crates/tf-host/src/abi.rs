@@ -199,6 +199,8 @@ calls! {
 
 pub struct Library {
     c: Calls,
+    /// Only newer libraries ask which of the host's own rules he follows; older ones follow them all.
+    rules: Option<unsafe extern "C" fn(u32) -> i32>,
     _thread: PhantomData<*mut ()>,
 }
 fn c_text(s: &str) -> Result<CString> {
@@ -216,7 +218,11 @@ impl Library {
             let code = unsafe { GetLastError() };
             return Err(Error { code: -1, text: format!("{} did not load (Windows error {code})", dll.display()) });
         }
-        let this = Self { c: unsafe { Calls::find(module)? }, _thread: PhantomData };
+        let this = Self {
+            c: unsafe { Calls::find(module)? },
+            rules: unsafe { std::mem::transmute::<*mut c_void, Option<unsafe extern "C" fn(u32) -> i32>>(GetProcAddress(module, c"tf_set_rules".as_ptr())) },
+            _thread: PhantomData,
+        };
         let mut c = Contract::default();
         this.check(unsafe { (this.c.contract)(&mut c) })?;
         let sizes = [
@@ -268,7 +274,10 @@ impl Library {
             character: fixed(character)?,
             ..Default::default()
         };
-        self.check(unsafe { (self.c.open)(&open) }).map(drop)
+        self.check(unsafe { (self.c.open)(&open) })?;
+        // 1: he gets loose where he is stuck. 2: he changes his form in the air too.
+        if let Some(rules) = self.rules { self.check(unsafe { rules(3) })?; }
+        Ok(())
     }
     pub fn close(&self) -> Result<()> {
         self.check(unsafe { (self.c.close)() }).map(drop)

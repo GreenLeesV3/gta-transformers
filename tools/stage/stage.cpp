@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
         run(30);
         key(VK_F9);
         for (int k = 0; k < 90 && (run(20), player); ++k) {}
-        check("he is there", !player && shown > 100);
+        check("he is there", !player && shown > 80);
         for (int k = 0; k < load; ++k) threads.emplace_back([] { volatile double v = 1; while (busy) v = v * 1.0000001; });
         timeBeginPeriod(1);
         const unsigned on = 1u << 31, gas = 1u << 7, forward = 1u << 30, change = 1u << 3;
@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
             check(what, elsewhere || (s.watched ? longest <= 4 : jumps <= 3));
             // Which form he should have now, and that he is only one of the two.
             const int is = car(), should = strstr(s.name, "to car") || strstr(s.name, "drives") ? 2 : 1;
-            const bool one = is == 0 || (is == should && (is == 2 ? shown == 0 : shown > 100));
+            const bool one = is == 0 || (is == should && (is == 2 ? shown == 0 : shown > 80));
             sprintf_s(what, "%s: GTA's car %s; the change began %d frames after the key", s.name, is == 0 ? "is not used" : is == 2 ? "is driven" : is == 1 ? "waits unseen" : "is half there", begins);
             check(what, one && (!s.watched || (begins >= 0 && begins <= 8)));
         }
@@ -251,6 +251,46 @@ int main(int argc, char** argv) {
         for (auto& t : threads) t.join();
         run(200);
         check("he is gone", player && !all);
+        printf("stage: %d failures\n", bad);
+        return bad;
+    }
+    if (!strcmp(argv[2], "air")) {
+        // Starscream over the runway: up as the jet, the robot in mid-air, the jet again before he is down, and another one in his place.
+        auto pad = reinterpret_cast<void (*)(unsigned)>(GetProcAddress(hook, "stage_pad"));
+        auto place = reinterpret_cast<void (*)(float, float, float, float)>(GetProcAddress(hook, "stage_place"));
+        auto car = reinterpret_cast<int (*)()>(GetProcAddress(hook, "stage_car"));
+        const unsigned on = 1u << 31, gas = 1u << 7, change = 1u << 3;
+        char what[120];
+        place(-1336.f, -3044.f, 14.9f, 240.f);
+        run(30);
+        key(VK_F9);
+        for (int k = 0; k < 90 && (run(20), player); ++k) {}
+        pad(on); run(60);
+        const float ground = at[2]; const int whole = shown;
+        check("he is there", !player && shown > 80);
+        const auto press = [&](int frames) { pad(on | change); run(8); pad(on); run(frames); };
+        press(150);
+        float from[2]{ at[0], at[1] };
+        pad(on | gas); run(120);
+        sprintf_s(what, "GTA's plane %s, %.0f m up, %.0f m further on", car() == 2 ? "is flown" : "IS NOT FLOWN", at[2] - ground, std::hypot(at[0] - from[0], at[1] - from[1]));
+        check(what, car() == 2 && !shown && at[2] - ground > 12 && std::hypot(at[0] - from[0], at[1] - from[1]) > 40);
+        press(130);
+        check("the robot in the air", car() == 1 && shown > 80);
+        press(150);
+        check("the jet again", car() == 2 && !shown);
+        press(400);
+        sprintf_s(what, "the robot has come down, %.1f m from the runway", at[2] - ground);
+        check(what, car() == 1 && shown > 80 && std::fabs(at[2] - ground) < 1.5f);
+        press(150);
+        check("the jet a third time", car() == 2 && !shown);
+        key(VK_F10);
+        for (int k = 0; k < 200 && (run(10), player || !shown); ++k) {}
+        run(60);
+        sprintf_s(what, "another one in his place, %d parts instead of %d", shown, whole);
+        check(what, !player && shown > 80 && shown != whole && std::fabs(at[2] - ground) < 1.5f);
+        key(VK_F9);
+        run(30);
+        check("he is gone", player && !all && std::fabs(at[2] - ground) < 1.5f);
         printf("stage: %d failures\n", bad);
         return bad;
     }
@@ -263,12 +303,12 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 90 && (run(20), player); ++k) {}
         pad(on);
         run(60);
-        check("he is there", !player && shown > 100);
+        check("he is there", !player && shown > 80);
         for (const unsigned b : { gun, blast }) {
             const int before = fight(2, 0);
             pad(on | b); run(120); pad(on); run(60);
             char what[120]; sprintf_s(what, "his %s went off %d times, %d effect triangles so far", b == gun ? "gun" : "plasma", fight(2, 0) - before, fight(5, 0));
-            check(what, fight(2, 0) > before && fight(5, 0) > 1000 && shown > 100);
+            check(what, fight(2, 0) > before && fight(5, 0) > 1000 && shown > 80);
         }
         fight(0, 4);
         for (int k = 0; k < 6 && fight(1, 0) >= 100; ++k) { pad(on | strike); run(20); pad(on); run(20); }
@@ -278,7 +318,8 @@ int main(int argc, char** argv) {
         fight(7, 12);
         pad(on | 1u << 30); run(260); pad(on); run(20);
         char what[120]; sprintf_s(what, "a car in his way: he is %.1f m from its middle, it goes %.1f m/s, %d vanished", fight(9, 0) / 100., fight(8, 0) / 100., fight(6, 0));
-        check(what, fight(9, 0) > 200 && fight(9, 0) < 700 && fight(8, 0) > 20 && fight(6, 0) == 0);
+        // Starscream runs 28 m/s, and nothing slows a car down here.
+        check(what, fight(9, 0) > 200 && fight(9, 0) < (shown > 105 ? 700 : 4000) && fight(8, 0) > 20 && fight(6, 0) == 0);
         // He picks up what stands before him, and throws it.
         fight(14, 60); fight(14, 50);
         const unsigned grab = 1u << 1;
@@ -297,11 +338,11 @@ int main(int argc, char** argv) {
             fight(14, id); run(60);
         }
         fight(16, 2); run(90);
-        check("the police try to arrest him and he stays the robot", fight(17, 0) && shown > 100);
+        check("the police try to arrest him and he stays the robot", fight(17, 0) && shown > 80);
         fight(3, 30); run(60);
-        check("a bullet", fight(4, 0) > 5000 && shown > 100);
+        check("a bullet", fight(4, 0) > 5000 && shown > 80);
         fight(3, 900); run(200);
-        check("a tank's shell", fight(4, 0) > 5000 && shown > 100);
+        check("a tank's shell", fight(4, 0) > 5000 && shown > 80);
         // A hail of bullets (after a heavy hit the original spares him for a second): in the end the player is back, with his own health.
         for (int k = 0; k < 600 && !player; ++k) { fight(3, 60); run(3); if (player) break; }
         run(20);
@@ -315,7 +356,7 @@ int main(int argc, char** argv) {
         key(VK_F9);
         for (int k = 0; k < 60 && (run(20), player); ++k) {}
         run(60);
-        check("he is there", !player && shown > 100 && at[2] > 29 && at[2] < 33);
+        check("he is there", !player && shown > 80 && at[2] > 29 && at[2] < 33);
         if (leave_open) break;
         key(VK_F9);
         run(10);

@@ -1,13 +1,15 @@
 //! The camera behind him: turned by mouse or stick, comes round behind a driving car, stays out of walls.
 use crate::natives::{Natives, f, hash as h, i};
 use glam::Vec3;
+use tf_host::body::Body;
 use tf_host::engine::{Form, Frame, View};
 
 const FOV: f32 = 55.;
 /// Seconds from one camera to the other.
 pub const LENT: f32 = 0.45;
-/// How far past his shoulder it looks when he aims.
+/// How far past his shoulder it looks when he aims, and how much closer it comes; for a robot of BumbleBee's size.
 const SHOULDER: f32 = 2.6;
+const CLOSER: f32 = 4.;
 pub struct Camera {
     pub id: i32,
     /// Radians, GTA's directions: 0 looks north, turning left is positive.
@@ -26,18 +28,15 @@ pub struct Camera {
     /// How far it stands to the side now.
     side: f32,
     pub view: View,
-}
-/// What to look at above his feet, and from how far.
-fn frame_of(form: Form) -> (f32, f32) {
-    match form {
-        Form::Robot | Form::Changing => (4.6, 11.),
-        Form::Vehicle => (1.7, 8.5),
-    }
+    /// What to look at above his feet, and from how far: as the robot, and as the vehicle.
+    seen: [(f32, f32); 2],
+    /// How much bigger than BumbleBee he is.
+    size: f32,
 }
 impl Camera {
-    pub fn new(yaw: f32, at: &Frame) -> Self {
-        let (up, distance) = frame_of(at.form);
-        let mut c = Self { id: 0, yaw, pitch: -0.15, still: 0., focus: at.position + Vec3::Z * up, distance, free: 1., hidden: 0., aim: 0., side: 0., view: View { eye: Vec3::ZERO, forward: Vec3::Y, fov: vertical() } };
+    pub fn new(yaw: f32, at: &Frame, body: &Body) -> Self {
+        let (up, distance) = body.seen[usize::from(at.form == Form::Vehicle)];
+        let mut c = Self { id: 0, yaw, pitch: -0.15, still: 0., focus: at.position + Vec3::Z * up, distance, free: 1., hidden: 0., aim: 0., side: 0., view: View { eye: Vec3::ZERO, forward: Vec3::Y, fov: vertical() }, seen: body.seen, size: body.tall / Body::default().tall };
         c.look();
         c
     }
@@ -70,10 +69,10 @@ impl Camera {
             self.pitch += ((to.z.atan2(to.truncate().length()) - 0.06).clamp(-0.6, 0.6) - self.pitch) * pull;
         }
         self.yaw = wrap(self.yaw);
-        let (up, distance) = frame_of(at.form);
+        let (up, distance) = self.seen[usize::from(at.form == Form::Vehicle)];
         self.aim += (f32::from(u8::from(aims)) - self.aim) * ease(9.);
         if self.aim < 0.01 { self.aim = 0. }
-        let (up, distance) = (up + 0.7 * self.aim, distance - 4. * self.aim);
+        let (up, distance) = (up + 0.7 * self.aim, distance - CLOSER * self.size * self.aim);
         let target = at.position + Vec3::Z * up;
         // Sideways exactly with him, up and down softly; a jump to another place is followed at once.
         if self.focus.distance(target) > 25. { self.focus = target }
@@ -82,7 +81,7 @@ impl Camera {
         let wish = self.free;
         self.free = 1.;
         self.look();
-        self.side = SHOULDER * self.aim;
+        self.side = SHOULDER * self.size * self.aim;
         if self.side > 0. {
             let right = Vec3::new(self.yaw.cos(), self.yaw.sin(), 0.);
             if let Some(p) = n.blocked(self.focus, self.focus + right * (self.side + 0.5), ped) { self.side = (p * (self.side + 0.5) - 0.5).max(0.) }
@@ -108,7 +107,7 @@ impl Camera {
     pub fn take_back(&mut self, n: &Natives, at: &Frame) {
         let look = n.vector(h::GET_GAMEPLAY_CAM_ROT, &[2]);
         if look.is_finite() { (self.pitch, self.yaw) = (look.x.to_radians().clamp(-1.2, 0.9), wrap(look.z.to_radians())) }
-        let (up, distance) = frame_of(Form::Vehicle);
+        let (up, distance) = self.seen[1];
         (self.focus, self.distance, self.free, self.still, self.aim, self.side) = (at.position + Vec3::Z * up, distance, 1., 0., 0., 0.);
         self.look();
         self.show(n);
@@ -150,7 +149,7 @@ mod tests {
     #[test]
     fn it_stands_behind_him_turns_and_stays_out_of_walls() {
         let at = Frame { position: Vec3::ZERO, ..Default::default() };
-        let mut c = Camera::new(0., &at);
+        let mut c = Camera::new(0., &at, &Body::default());
         c.pitch = 0.;
         c.update(&world(None), 0.016, [0., 0.], &at, 1, false, None);
         assert!(c.view.eye.y < -8. && c.view.forward.y > 0.99);
@@ -165,21 +164,21 @@ mod tests {
     #[test]
     fn it_comes_round_behind_a_driving_car() {
         let at = Frame { form: Form::Vehicle, heading: 90., velocity: Vec3::new(-20., 0., 0.), ..Default::default() };
-        let mut c = Camera::new(0., &at);
+        let mut c = Camera::new(0., &at, &Body::default());
         for _ in 0..300 { c.update(&world(None), 0.016, [0., 0.], &at, 1, false, None) }
         assert!(c.view.forward.x < -0.95, "{}", c.view.forward);
     }
     #[test]
     fn it_keeps_the_one_he_is_locked_on_in_view() {
         let at = Frame::default();
-        let mut c = Camera::new(0., &at);
+        let mut c = Camera::new(0., &at, &Body::default());
         for _ in 0..200 { c.update(&world(None), 0.016, [0., 0.], &at, 1, false, Some(Vec3::new(30., 0., 1.))) }
         assert!(c.view.forward.angle_between(Vec3::new(30., 0., 1.) - c.view.eye) < 0.15, "{}", c.view.forward);
     }
     #[test]
     fn aiming_he_does_not_stand_in_his_own_way() {
         let at = Frame::default();
-        let mut c = Camera::new(0., &at);
+        let mut c = Camera::new(0., &at, &Body::default());
         c.id = 1;
         for _ in 0..200 { c.update(&world(None), 0.016, [0., 0.], &at, 1, true, None) }
         // How far the line of sight passes him.

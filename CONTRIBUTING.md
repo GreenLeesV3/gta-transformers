@@ -31,7 +31,7 @@ With both games installed (not running) and the mod built:
 
 * A script function of GTA's that is new here goes into `crates/gta-transformers/natives.txt`, into the pretend GTA in `script_tests.rs` and into
   `tools/stage/stage.cpp`.
-* A change to the character library goes into `patches/port.patch`; see [LIBRARY-ISSUES](docs/LIBRARY-ISSUES.md).
+* A change to the character library goes into `patches/port-air.patch`, which follows `port.patch`; see [LIBRARY-ISSUES](docs/LIBRARY-ISSUES.md).
 * Whatever happens, the player must never be left invisible, frozen or falling.
 * Say how you know: measured, seen in the game, or a guess.
 

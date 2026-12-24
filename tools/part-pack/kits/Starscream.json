@@ -1,0 +1,23 @@
+{
+  "about": "Which of his parts are jet parts, and what of GTA's plane goes there. Names are checksums of his own parts (tf-export).",
+  "flies": true,
+  "painted": [165, 185, 214, 226, 0.06, 0.14, 0.02, 0.06],
+  "shut": {"gear_door_rr1": 90, "gear_door_rr2": 90, "gear_door_rl1": -90, "gear_door_rl2": -90, "gear_door_fr": 90, "gear_door_fl": -90, "stolflap_rr1": 90, "stolflap_lr1": -90},
+  "away": ["gear_f", "gear_rl", "gear_rr", "wheel_lf", "wheel_lr", "wheel_rr", "wheelmesh_lf", "wheelmesh_lr", "wheelmesh_rr"],
+  "wheels": [],
+  "wheel_pairs": [],
+  "gone": [],
+  "cuts": {
+    "wing_l": {"of": ["bodyshell", "wing_l", "aileron_l", "misc_10", "misc_11"], "lo": [-5.4, -5.2, 0.05], "hi": [-2.4, 0.3, 0.3]},
+    "wing_r": {"of": ["bodyshell", "wing_r", "aileron_r", "misc_u"], "lo": [2.4, -5.2, 0.05], "hi": [5.4, 0.3, 0.3]},
+    "fin_l": {"of": ["bodyshell", "rudder"], "lo": [-3.8, -8.1, 0.3], "hi": [-1.95, -4.9, 2.1]},
+    "fin_r": {"of": ["bodyshell", "rudder_2"], "lo": [1.95, -8.1, 0.3], "hi": [3.8, -4.9, 2.1]}
+  },
+  "panels": [
+    {"parts": ["tf_18dc6c3b*", "tf_beba05d6*"], "from": ["@wing_l", "@wing_r"], "off": 0.3, "ways": [[1, 0, 0, 0.89, 0, 0.46], [0, 0, 1, 0, -0.9, 0.35], [0, 1, 0, -0.46, 0, 0.89]]},
+    {"parts": ["tf_97a80c4d*", "tf_fed04ad7*"], "from": ["@fin_l", "@fin_r"], "off": 0.25, "ways": [[0.7, -0.3, 0.7, 0.6, 0, 0.74], [0.7, 0, -0.7, 0.3, 0.8, -0.5]]},
+    {"parts": ["tf_3a335524*", "tf_e57085b2*"], "from": ["nozzles_r"], "off": 0.3, "whole": true, "straight": true, "ways": [[0, -1, 0, 0.22, -0.55, -0.8, 0.9]]}
+  ],
+  "extras": [],
+  "plates": []
+}

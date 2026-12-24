@@ -2,6 +2,7 @@
 use crate::natives::{Natives, World, f, hash as h, i};
 use glam::Vec3;
 use std::collections::HashMap;
+use tf_host::body::Body;
 use tf_host::engine::Frame;
 use tf_host::fight::Someone;
 
@@ -10,11 +11,6 @@ pub const SIGHT: f32 = 70.;
 /// Known at most, and told to the library at most.
 const KNOWN: usize = 64;
 const TOLD: usize = 24;
-/// His half width: closer to a car's side than this he touches it **[he stops at 1.85 m in the library, measured]**.
-const WIDTH: f32 = 2.1;
-/// People closer to his middle than this are run over.
-const FEET: f32 = 1.6;
-const TALL: f32 = 5.;
 /// Faster than this a collision does harm (m/s).
 const HARM: f32 = 8.;
 
@@ -47,6 +43,7 @@ impl Near {
 pub struct Bump { pub id: i32, pub person: bool, pub speed: f32 }
 #[derive(Default)]
 pub struct Crowd {
+    body: Body,
     pub near: Vec<Near>,
     /// In his hands or just out of them: no obstacle, and nothing he runs into. The first `in_hand` are not even there for him.
     pub apart: Vec<i32>,
@@ -60,6 +57,7 @@ pub struct Crowd {
     pub notes: Vec<String>,
 }
 impl Crowd {
+    pub fn of(body: Body) -> Self { Self { body, ..Self::default() } }
     /// Who is near, a few times a second; where they are, every frame. `own`: his own car.
     pub fn update(&mut self, n: &Natives, me: i32, own: i32, at: Vec3) {
         if self.looked % 8 == 0 { self.look(n, me, own, at) }
@@ -142,13 +140,13 @@ impl Crowd {
         let mut bumps = vec![];
         let u = him.velocity.with_z(0.);
         for o in &self.near {
-            if self.apart.contains(&o.id) || o.away > 14. || o.at.z - o.size.z > him.position.z + TALL || o.at.z + o.size.z < him.position.z + 0.3 { continue }
+            if self.apart.contains(&o.id) || o.away > 14. || o.at.z - o.size.z > him.position.z + self.body.tall || o.at.z + o.size.z < him.position.z + 0.3 { continue }
             let (to, gap) = o.edge(him.position);
             let id = i(o.id);
             let fresh = self.bumped.get(&o.id).is_none_or(|t| now - t > 1.2);
             if o.person {
                 let speed = u.dot(to);
-                if gap + 0.35 > FEET || speed < 1.5 || !fresh { continue }
+                if gap + 0.35 > self.body.feet || speed < 1.5 || !fresh { continue }
                 self.bumped.insert(o.id, now);
                 // Out of his way: more to the side than ahead, or he would run into them again.
                 let side = Vec3::new(-u.y, u.x, 0.).normalize_or_zero();
@@ -156,7 +154,7 @@ impl Crowd {
                 n.call(h::SET_PED_TO_RAGDOLL, &[id, 1500, 2500, 0, 0, 0, 0]);
                 n.call(h::SET_ENTITY_VELOCITY, &[id, f(v.x), f(v.y), f(v.z)]);
                 bumps.push(Bump { id: o.id, person: true, speed });
-            } else if gap < WIDTH {
+            } else if gap < self.body.touch {
                 let v = n.vector(h::GET_ENTITY_VELOCITY, &[id]);
                 let closing = (u - v).dot(to);
                 if !v.is_finite() || closing < 0.3 { continue }
@@ -184,6 +182,6 @@ mod tests {
         assert!(to.distance(Vec3::NEG_X) < 1e-4 && (gap - 3.).abs() < 1e-4);
         let (to, gap) = car.edge(Vec3::new(0., -5., 0.));
         assert!(to.distance(Vec3::Y) < 1e-4 && (gap - 2.6).abs() < 1e-4);
-        assert_eq!(car.someone(false).targets(Vec3::ZERO).count(), 4);
+        assert_eq!(car.someone(false).targets(Vec3::ZERO, 3.6).count(), 4);
     }
 }

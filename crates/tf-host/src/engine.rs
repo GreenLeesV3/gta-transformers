@@ -2,6 +2,7 @@
 //! A second thread reads GTA's collision, because that waits for the disk.
 //! Both threads live until the process ends: the library must stay on one thread, and may not be unloaded.
 use crate::abi::{self, Camera, Input, Library, text};
+use crate::body::Body;
 use crate::effects::{self, Sheet};
 use crate::fight::{Around, Blast, Blow, IMPACTS, Load};
 use crate::parts::{self, Pose};
@@ -19,14 +20,11 @@ pub const RADIUS: f32 = 120.;
 pub const REFRESH: f32 = 30.;
 /// The library's own step.
 const TICK: f32 = 1. / 30.;
-/// His running speed. The port lets a jump gather speed without end (16 to 55 m/s in one leap; LIBRARY-ISSUES 4).
-const AIR_SPEED: f32 = 18.;
-/// The room he needs to appear: his half width with a little to spare, and his height.
-const WIDTH: f32 = 2.1;
-const HEIGHT: f32 = 6.;
 /// Falling with nothing below means a hole in the map once he is under everything there is (GTA's sea floor lies at about -190 m),
 /// or after this long: then he goes back to where he last stood. From a tower the ground is only too far down to be held ready.
 const LOST: f32 = 10.;
+/// One with wings may fall for much longer than that.
+const LOST_FLYER: f32 = 90.;
 const DEEPEST: f32 = -210.;
 
 #[derive(Clone, Debug)]
@@ -47,7 +45,13 @@ pub struct Settings {
     pub jump: f32,
 }
 
+/// What is another matter for each of them.
+#[derive(Clone, Debug)]
+pub struct Role { pub character: String, pub models: Vec<String>, pub gone: Vec<String>, pub pictures: Vec<String> }
+
 pub enum Job {
+    /// From the next `Start` on he is this one.
+    Become(Box<Role>),
     /// Reads the game and the map. Answers `Ready`.
     Load,
     /// A new session on GTA ground. Everything answered carries `epoch`.
@@ -180,11 +184,13 @@ struct Session {
 }
 struct Engine {
     settings: Settings,
+    body: Body,
     index: HashMap<String, u32>,
     pictures: HashMap<String, u32>,
     events: Sender<Event>,
     library: Option<Library>,
     map: Option<Map>,
+    names: Vec<String>,
     session: Option<Session>,
     unknown: BTreeSet<String>,
     draws: Vec<abi::Draw>,
@@ -213,14 +219,16 @@ fn start_map(root: PathBuf) -> Result<Map, String> {
             let middle = reach.middle();
             // The whole reach must lie within what is held ready.
             let half = (reach.ahead + reach.around) / 2.;
-            let far = |p: &Patch, spare: f32| (p.centre - middle).truncate().abs().max_element() + half > RADIUS - spare || (p.centre.z - reach.from.z).abs() > 40.;
-            let patch = match held.take() { Some(p) if !far(&p, 0.) => p, _ => Arc::new(world.patch(middle, RADIUS)) };
+            let far = |p: &Patch, spare: f32| (p.centre - middle).truncate().abs().max_element() + half > RADIUS - spare || (p.centre.z - reach.from.z).abs() > 40. || reach.from.z - reach.down < p.centre.z - p.depth;
+            // He may fall a long way from a jet: with room for the next piece too.
+            let depth = 60f32.max(reach.down + 50.);
+            let patch = match held.take() { Some(p) if !far(&p, 0.) => p, _ => Arc::new(world.patch(middle, RADIUS, depth)) };
             let triangles = world.reach(&patch, origin, &reach);
             held = Some(patch.clone());
             let close = (patch.centre - middle).truncate().length() < REFRESH;
             if tell.send((reach, patch, triangles)).is_err() { return }
             // Read on while he is still inside.
-            if !close { held = Some(Arc::new(world.patch(middle, RADIUS))) }
+            if !close { held = Some(Arc::new(world.patch(middle, RADIUS, depth))) }
         }
     }).map_err(|e| e.to_string())?;
     wait.recv().map_err(|_| "the map thread stopped".to_string())??;
@@ -229,9 +237,16 @@ fn start_map(root: PathBuf) -> Result<Map, String> {
 
 impl Engine {
     fn new(settings: Settings, events: Sender<Event>) -> Self {
-        let index = settings.models.iter().enumerate().map(|(i, n)| (n.clone(), i as u32)).collect();
-        let pictures = settings.pictures.iter().enumerate().map(|(i, n)| (n.clone(), i as u32)).collect();
-        Self { settings, index, pictures, events, library: None, map: None, session: None, unknown: BTreeSet::new(), draws: vec![], matrices: vec![] }
+        let mut me = Self { body: Body::default(), index: HashMap::new(), pictures: HashMap::new(), events, library: None, map: None, names: vec![], session: None, unknown: BTreeSet::new(), draws: vec![], matrices: vec![], settings };
+        let s = &me.settings;
+        me.play(Role { character: s.character.clone(), models: s.models.clone(), gone: s.gone.clone(), pictures: s.pictures.clone() });
+        me
+    }
+    fn play(&mut self, role: Role) {
+        let places = |names: &[String]| names.iter().enumerate().map(|(i, n)| (n.clone(), i as u32)).collect();
+        (self.index, self.pictures, self.body) = (places(&role.models), places(&role.pictures), Body::of(&role.character));
+        self.unknown.clear();
+        (self.settings.character, self.settings.models, self.settings.gone, self.settings.pictures) = (role.character, role.models, role.gone, role.pictures);
     }
     fn tell(&self, e: Event) {
         let _ = self.events.send(e);
@@ -239,6 +254,7 @@ impl Engine {
     fn job(&mut self, job: Job) {
         let epoch = match &job { Job::Start { epoch, .. } | Job::Frame { epoch, .. } => *epoch, _ => 0 };
         let done = match job {
+            Job::Become(role) => { self.stop(); self.play(*role); Ok(()) }
             Job::Load => self.load(),
             Job::Start { epoch, at, heading } => self.start(epoch, at, heading),
             Job::Frame { epoch, time, dt, input, view, carried, around } => {
@@ -273,9 +289,7 @@ impl Engine {
             let cache = self.settings.cache.to_str().ok_or("the cache folder's name is not plain text")?;
             let _ = std::fs::create_dir_all(cache);
             let names = library.open_game(None, cache).map_err(|e| e.to_string())?;
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(&self.settings.character)) {
-                return Err(format!("Transformers has no character {:?}", self.settings.character));
-            }
+            self.names = names;
             self.library = Some(library);
         }
         if self.map.is_none() { self.map = Some(start_map(self.settings.map.clone())?) }
@@ -285,6 +299,9 @@ impl Engine {
     fn start(&mut self, epoch: u32, at: Vec3, heading: f32) -> Result<(), String> {
         self.stop();
         let clock = Instant::now();
+        if self.library.is_some() && !self.names.iter().any(|n| n.eq_ignore_ascii_case(&self.settings.character)) {
+            return Err(format!("Transformers has no character {:?}", self.settings.character));
+        }
         let (library, map) = self.library.as_ref().zip(self.map.as_ref()).ok_or("not loaded")?;
         while map.answer.try_recv().is_ok() {}
         map.ask.send((Reach::of(at, Vec3::ZERO, false), at)).map_err(|_| "the map thread stopped")?;
@@ -294,7 +311,7 @@ impl Engine {
         let origin = at;
         // He is far bigger than the player: beside a wall or under an awning he would be stuck.
         let here = at.with_z(ground);
-        let floor = patch.place_for(here, WIDTH, HEIGHT, 25.).ok_or("there is no room for him here; go to a more open place")?;
+        let floor = patch.place_for(here, self.body.wide, self.body.tall + 0.4, 25.).ok_or("there is no room for him here; go to a more open place")?;
         if floor.distance(here) > 0.5 { self.tell(Event::Note(format!("no room at {here:.1}: he starts at {floor:.1}"))) }
         if floor.distance(here) > 4. {
             map.ask.send((Reach::of(floor, Vec3::ZERO, false), at)).map_err(|_| "the map thread stopped")?;
@@ -313,12 +330,27 @@ impl Engine {
         for _ in 0..15 { self.frame(0.04, Input::default(), None, None, &Around::default())?; }
         let ready = clock.elapsed().as_secs_f32();
         self.rehearse()?;
-        let library = self.library.as_ref().ok_or("not loaded")?;
-        library.teleport(space::to_tf(floor - origin + Vec3::Z * 0.05).to_array(), turned).map_err(error)?;
+        self.back(floor, turned)?;
         for _ in 0..15 { self.frame(0.04, Input::default(), None, None, &Around::default())?; }
         self.tell(Event::Note(format!("session {epoch} at {at:.1}: {} triangles, ready in {ready:.2} s, rehearsed in {:.2} s", triangles.len(), clock.elapsed().as_secs_f32() - ready)));
         let first = self.frame(0.04, Input::default(), None, None, &Around::default())?;
         self.tell(Event::Frame(Box::new(first)));
+        Ok(())
+    }
+    /// To where he started: a flyer is far from there by now, and the library has only the ground around him.
+    fn back(&mut self, floor: Vec3, turned: f32) -> Result<(), String> {
+        let (library, map) = self.library.as_ref().zip(self.map.as_ref()).ok_or("not loaded")?;
+        let s = self.session.as_mut().ok_or("no session")?;
+        if !s.reach.covers(floor, 9.) || s.asked {
+            let stopped = |_| "the map thread stopped".to_string();
+            if std::mem::take(&mut s.asked) { map.answer.recv().map_err(|_| stopped(()))?; }
+            map.ask.send((Reach::of(floor, Vec3::ZERO, false), s.origin)).map_err(|_| stopped(()))?;
+            let (reach, patch, triangles) = map.answer.recv().map_err(|_| stopped(()))?;
+            library.set_world(&triangles).map_err(|e| e.to_string())?;
+            (s.reach, s.patch) = (reach, patch);
+        }
+        library.teleport(space::to_tf(floor - s.origin + Vec3::Z * 0.05).to_array(), turned).map_err(|e| e.to_string())?;
+        (s.shown, s.safe, s.lost) = (Some(floor), floor, 0.);
         Ok(())
     }
     /// Everything he will need is read once before he is seen: he changes, waits for his wheels, and changes back.
@@ -367,7 +399,7 @@ impl Engine {
         let world_ms = clock.elapsed().as_secs_f32() * 1e3;
         // In the air the stick only pushes while he is not faster than on the ground. Without it the port slows him by itself.
         let pace = if s.airborne { self.settings.jump } else { 1. };
-        if s.airborne && s.planar.length() * pace > AIR_SPEED { input.left = [0.; 2] }
+        if s.airborne && s.planar.length() * pace > self.body.run { input.left = [0.; 2] }
         let step = (dt * pace).clamp(0., 0.25);
         library.set_input(&input).map_err(error)?;
         let camera = view.map(|v| Camera {
@@ -379,7 +411,7 @@ impl Engine {
         if let Some(c) = carried && c.ground.is_finite() && c.rotation.is_finite() && c.velocity.is_finite() {
             library.carry_vehicle(space::to_tf(c.ground - s.origin).to_array(), space::vehicle_to_tf(c.rotation).to_array(), space::to_tf(c.velocity).to_array()).map_err(error)?;
         }
-        let targets: Vec<_> = around.others.iter().filter(|o| o.middle.is_finite()).flat_map(|o| o.targets(s.origin)).collect();
+        let targets: Vec<_> = around.others.iter().filter(|o| o.middle.is_finite()).flat_map(|o| o.targets(s.origin, self.body.fists)).collect();
         library.set_targets(&targets).map_err(error)?;
         let there = |p: Option<Vec3>| p.filter(|a| a.is_finite()).map(|a| space::to_tf(a - s.origin).to_array());
         library.set_aim(there(around.aim), around.solid).map_err(error)?;
@@ -492,6 +524,8 @@ impl Engine {
         s.airborne = matches!(phase.as_str(), "jump" | "fall");
         s.planar = velocity.with_z(0.);
         let driving = state.body != abi::body::ROBOT;
+        // "transform_land": all robot, still falling or skidding.
+        let form = match state.body { abi::body::ROBOT => Form::Robot, _ if phase == "transform_land" => Form::Robot, abi::body::TRANSFORMING => Form::Changing, _ if phase.starts_with("to_") => Form::Changing, _ => Form::Vehicle };
         // Every few frames is enough: it only matters when he falls or leaves.
         s.looked += 1;
         if s.looked % 6 == 1 || s.lost > 0. {
@@ -500,9 +534,10 @@ impl Engine {
                     s.lost = 0.;
                     s.safe = position.with_z(z);
                 }
-                None if velocity.z < -3. => {
+                // In the air as the vehicle he is not falling.
+                None if velocity.z < -3. && !(form == Form::Vehicle && self.body.flies) => {
                     s.lost += if s.lost > 0. { dt } else { 1e-3 };
-                    if s.lost > LOST || position.z < DEEPEST {
+                    if s.lost > if self.body.flies { LOST_FLYER } else { LOST } || position.z < DEEPEST {
                         s.lost = 0.;
                         let back = space::to_tf(s.safe - s.origin + Vec3::Z * 0.5);
                         library.teleport(back.to_array(), space::heading_of(Quat::from_array(state.rotation))).map_err(error)?;
@@ -526,8 +561,7 @@ impl Engine {
             velocity,
             heading,
             rotation: space::vehicle_to_gta(Quat::from_array(state.rotation)),
-            // "transform_land": all robot, still falling or skidding.
-            form: match state.body { abi::body::ROBOT => Form::Robot, _ if phase == "transform_land" => Form::Robot, abi::body::TRANSFORMING => Form::Changing, _ if phase.starts_with("to_") => Form::Changing, _ => Form::Vehicle },
+            form,
             phase,
             dead: state.flags & abi::flag::DEAD != 0,
             health: state.health,

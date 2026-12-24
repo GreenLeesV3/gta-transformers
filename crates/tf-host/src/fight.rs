@@ -7,8 +7,6 @@ use glam::Vec3;
 /// The original's hits for what GTA does to him, from a pistol's bullet to a tank's shell.
 /// They cost 7.5, 20, 50 and 125 of BumbleBee's 1500 **[measured with `tf-fight`]**; the last two throw him about.
 pub const IMPACTS: [&str; 4] = ["IMPACT_PROJECTILE_MIN", "IMPACT_PROJECTILE_MED", "IMPACT_EXPLOSION_MED", "IMPACT_EXPLOSION_MAX"];
-/// His fists pass 2.4 to 3.2 m above the ground: what he strikes at has to be this tall for him.
-const TALL: f32 = 3.6;
 /// Thinner people slip between his fists **[measured: 0.6 is missed from the side, 1.0 is not]**.
 const WIDE: f32 = 1.;
 
@@ -29,10 +27,11 @@ pub struct Someone {
 }
 impl Someone {
     /// For the library, in its axes.
-    pub fn targets(&self, origin: Vec3) -> impl Iterator<Item = Target> + use<> {
+    /// `fists`: how tall what he strikes at has to be (`Body`).
+    pub fn targets(&self, origin: Vec3, fists: f32) -> impl Iterator<Item = Target> + use<> {
         let me = *self;
         let foot = me.middle.z - me.half;
-        let height = if me.near { (2. * me.half).max(TALL) } else { 2. * me.half };
+        let height = if me.near { (2. * me.half).max(fists) } else { 2. * me.half };
         let radius = if me.near { me.radius.max(WIDE) } else { me.radius };
         let steps = ((2. * me.ahead.length() / me.radius.max(0.3)).ceil() as i32).clamp(0, 8);
         (0..=steps).map(move |k| {
@@ -82,12 +81,12 @@ mod tests {
     #[test]
     fn a_long_car_is_a_row_of_circles_and_people_grow_when_struck() {
         let car = Someone { id: 4, middle: Vec3::new(10., 5., 1.), half: 0.7, radius: 1., ahead: Vec3::Y * 1.4, solid: true, near: false };
-        let t: Vec<_> = car.targets(Vec3::new(10., 0., 0.)).collect();
+        let t: Vec<_> = car.targets(Vec3::new(10., 0., 0.), 3.6).collect();
         assert_eq!(t.len(), 4);
         assert_eq!((t[0].position, t[3].position), ([0., 1., -3.6], [0., 1., -6.4]));
         assert!(t.iter().all(|t| t.flags == 3 && t.id == 4 && t.half_height == 0.7));
         let man = Someone { ahead: Vec3::ZERO, half: 0.9, radius: 0.35, solid: false, near: true, ..car };
-        let t: Vec<_> = man.targets(Vec3::ZERO).collect();
+        let t: Vec<_> = man.targets(Vec3::ZERO, 3.6).collect();
         assert_eq!((t.len(), t[0].flags, t[0].radius, t[0].half_height), (1, 3, 1., 1.8));
         assert!((t[0].position[1] - 1.9).abs() < 1e-5);
     }

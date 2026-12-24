@@ -20,7 +20,7 @@ Only the author's own code was taken, none of that project's third-party parts.
 | [RageOpenV](https://github.com/Chiheb-Bacha/RageOpenV) | martonp96, Chiheb-Bacha | GPL-3.0; built on your PC from source. Its authors ask not to pass on built copies |
 | [CodeWalker](https://github.com/dexyfex/CodeWalker) | dexyfex | its own terms ("educational purposes only"); the two C# tools reference its Core library |
 | [gta5-nativedb-data](https://github.com/alloc8or/gta5-nativedb-data) | alloc8or | names, hashes and argument counts are read while building |
-| [tf2007-characters](https://github.com/GreenLeesV3/tf2007-characters) | GreenLeesV3 | MIT or Apache 2.0; `patches/port.patch` is a change to it |
+| [tf2007-characters](https://github.com/GreenLeesV3/tf2007-characters) | GreenLeesV3 | MIT or Apache 2.0; `patches/port.patch` and `port-air.patch` are changes to it |
 | Rust crates | see `Cargo.lock` | their own licences, mostly MIT or Apache 2.0 |
 
 Optional and separate: [All MP Vehicles in SP](https://github.com/sruckstar/gta5-all-mp-vehicles-in-sp) (andre500, GPL-3.0) and

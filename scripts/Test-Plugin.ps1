@@ -1,9 +1,10 @@
 # Runs the finished plugin outside GTA: a stand-in ScriptHookV with a tiny world, the real library, the real map.
 # close: switched off properly, twice. open: the game ends while he is still a Transformer.
 # fight: he shoots, strikes someone down, is hit, and is destroyed.
+# air: Starscream flies, falls, flies again, and BumbleBee takes his place (always as Starscream).
 # ride: he changes back and forth, standing and at speed, and may not stand still for it; busy: the same with every core at work.
-# Plays that do not measure time (close, open, fight) can run side by side, each with its own -Folder.
-param([ValidateSet('close', 'open', 'fight', 'ride', 'busy')][string[]]$Plays = @('close', 'open', 'fight', 'ride', 'busy'), [string]$Folder = 'stage')
+# Plays that do not measure time (close, open, fight, air) can run side by side, each with its own -Folder.
+param([ValidateSet('close', 'open', 'fight', 'air', 'ride', 'busy')][string[]]$Plays = @('close', 'open', 'fight', 'air', 'ride', 'busy'), [string]$Folder = 'stage', [string]$Character = 'BumbleBee')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Paths.ps1"
 $stage = Join-Path $project "target/$Folder"
@@ -29,6 +30,7 @@ try {
     $failed = 0
     foreach ($play in $Plays) {
         "== $play"
+        [IO.File]::WriteAllText("$stage/GtaTransformers/config.ini", ($config -replace '(?m)^character =.*$', "character = $(if ($play -eq 'air') { 'Starscream' } else { $Character })"))
         if ($play -eq 'busy') { & ./stage.exe gta-transformers.asi ride 14 } else { & ./stage.exe gta-transformers.asi $play }
         "exit code $LASTEXITCODE"
         $failed += [int]($LASTEXITCODE -ne 0)

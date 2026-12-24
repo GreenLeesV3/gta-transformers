@@ -10,13 +10,20 @@ pub struct Car {
     rest: f32,
     /// How far its middle is ahead of his own car's, so that both stand on the same wheels.
     ahead: f32,
+    /// It is a plane.
+    flies: bool,
+    /// The room the robot needs above the ground.
+    tall: f32,
 }
+/// Slower than this GTA's plane would drop out of the sky before the player has the stick in his hand (m/s) **[guessed]**.
+const FLIES: f32 = 55.;
+/// GTA's number for a landing gear that is in.
+const GEAR_IN: u64 = 3;
 /// GTA's flag for a person who can be thrown through the windscreen.
 const THROUGH_WINDSCREEN: u64 = 32;
 /// GTA's number for the wheels' own colour.
 const PLAIN_ALLOY: u64 = 156;
-/// The room the robot needs above the ground.
-const HEIGHT: f32 = 5.6;
+const MATTE: [u64; 2] = [12, 12];
 
 impl Car {
     /// Hidden and out of the way. None when GTA has no room for one more, or does not have the model ready.
@@ -24,7 +31,7 @@ impl Car {
         if !n.is(h::HAS_MODEL_LOADED, &[model]) { return None }
         let id = n.call(h::CREATE_VEHICLE, &[model, f(at.x), f(at.y), f(at.z), f(heading), 0, 0, 0]);
         if id == 0 { return None }
-        let (car, c) = (Self { id, rest: 0.6, ahead: config.ahead }, i(id));
+        let (car, c) = (Self { id, rest: if config.body.flies { config.up } else { 0.6 }, ahead: config.ahead, flies: config.body.flies, tall: config.body.tall }, i(id));
         car.park(n);
         // GTA, and other mods, leave it alone.
         n.call(h::SET_ENTITY_AS_MISSION_ENTITY, &[c, 1, 1]);
@@ -40,9 +47,10 @@ impl Car {
     /// GTA gives a new car its colours, wheels, extras and plate by chance. His pieces were made from one look: this one.
     fn dress(&self, n: &Natives, config: &Config) {
         let c = i(self.id);
-        // The finish comes with the numbered colours (metallic yellow and black), the colour itself with the custom ones.
-        n.call(h::SET_VEHICLE_COLOURS, &[c, 89, 0]);
-        n.call(h::SET_VEHICLE_EXTRA_COLOURS, &[c, 89, PLAIN_ALLOY]);
+        // The finish comes with the numbered colours (metallic yellow and black; a matte black for a plane), the colour itself with the custom ones.
+        let finish = if self.flies { MATTE } else { [89, 0] };
+        n.call(h::SET_VEHICLE_COLOURS, &[c, finish[0], finish[1]]);
+        n.call(h::SET_VEHICLE_EXTRA_COLOURS, &[c, finish[0], PLAIN_ALLOY]);
         for (what, colour) in [(h::SET_VEHICLE_CUSTOM_PRIMARY_COLOUR, config.paint), (h::SET_VEHICLE_CUSTOM_SECONDARY_COLOUR, config.stripes)] {
             let [r, g, b] = colour.map(u64::from);
             n.call(what, &[c, r, g, b]);
@@ -52,6 +60,12 @@ impl Car {
         n.call(h::SET_VEHICLE_WINDOW_TINT, &[c, 1]);
         // The last argument means "off". Above 9 are choices for the inside.
         for extra in 1..=9 { if n.is(h::DOES_EXTRA_EXIST, &[c, extra]) { n.call(h::SET_VEHICLE_EXTRA, &[c, extra, 0]); } }
+        if self.flies {
+            // It does not come apart in the air, and GTA's weather does not shake it.
+            n.call(h::SET_VEHICLE_CAN_BREAK, &[c, 0]);
+            n.call(h::SET_PLANE_TURBULENCE_MULTIPLIER, &[c, f(0.)]);
+            return;
+        }
         n.call(h::SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX, &[c, 0]);
         n.call(h::SET_VEHICLE_NUMBER_PLATE_TEXT, &[c, c"BMBL BEE".as_ptr() as u64]);
     }
@@ -72,7 +86,7 @@ impl Car {
         n.call(h::FREEZE_ENTITY_POSITION, &[c, 0]);
         n.leap(self.id, ground + rotation * Vec3::Z * self.rest);
         n.turn(self.id, rotation);
-        let road = n.ground(ground + Vec3::Z * 1.5);
+        let road = if self.flies { None } else { n.ground(ground + Vec3::Z * 1.5) };
         let stands = road.is_some_and(|z| (z - ground.z).abs() < 0.35);
         if stands {
             n.call(h::SET_VEHICLE_ON_GROUND_PROPERLY, &[c, f(5.)]);
@@ -86,9 +100,16 @@ impl Car {
         n.call(h::SET_PED_CAN_BE_DRAGGED_OUT, &[p, 0]);
         n.call(h::SET_PED_INTO_VEHICLE, &[p, c, i(-1)]);
         n.call(h::SET_VEHICLE_ENGINE_ON, &[c, 1, 1, 0]);
+        let ahead = rotation * Vec3::Y;
+        let velocity = if self.flies { velocity + ahead * (FLIES - velocity.dot(ahead)).max(0.) } else { velocity };
+        if self.flies {
+            n.call(h::CONTROL_LANDING_GEAR, &[c, GEAR_IN]);
+            // Straight back, not down: it may have hovered when he left it.
+            n.call(h::SET_VEHICLE_FLIGHT_NOZZLE_POSITION_IMMEDIATE, &[c, f(0.)]);
+        }
         n.call(h::SET_ENTITY_VELOCITY, &[c, f(velocity.x), f(velocity.y), f(velocity.z)]);
         // This turns the wheels too, but takes away the rise or fall of a car in the air.
-        if stands { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
+        if stands || self.flies { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
         n.visible(self.id, true);
         Self::hide_driver(n, ped);
     }
@@ -98,7 +119,10 @@ impl Car {
         n.visible(ped, false);
         n.call(h::SET_ENTITY_ALPHA, &[i(ped), 0, 0]);
     }
-    pub fn has(&self, n: &Natives, ped: i32) -> bool { n.exists(self.id) && n.is(h::IS_PED_IN_VEHICLE, &[i(ped), i(self.id), 0]) }
+    /// He is in it, and it is whole.
+    pub fn has(&self, n: &Natives, ped: i32) -> bool { !self.wreck(n) && n.is(h::IS_PED_IN_VEHICLE, &[i(ped), i(self.id), 0]) }
+    /// Gone, or beyond repair.
+    pub fn wreck(&self, n: &Natives) -> bool { !n.exists(self.id) || n.is(h::IS_ENTITY_DEAD, &[i(self.id), 0]) }
     /// Where it is now, for the library's car to follow.
     pub fn now(&self, n: &Natives) -> Carried {
         let rotation = n.rotation(self.id);
@@ -108,7 +132,7 @@ impl Car {
     /// Whether the robot can stand up where the car is.
     pub fn room(&self, n: &Natives) -> bool {
         let at = n.vector(h::GET_ENTITY_COORDS, &[i(self.id), 1]);
-        n.blocked(at, at + Vec3::Z * (HEIGHT - self.rest), self.id).is_none()
+        n.blocked(at, at + Vec3::Z * (self.tall - self.rest), self.id).is_none()
     }
     pub fn remove(self, n: &Natives) {
         if n.exists(self.id) { n.delete_vehicle(self.id) }

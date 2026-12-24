@@ -3,6 +3,8 @@
 Start Story Mode with BattlEye off. Stand outdoors, on foot, and press **F9**. F9 turns you back at any time. The first time after starting GTA takes a
 few seconds, because his files are read.
 
+**F10** brings the next character, BumbleBee or Starscream. While you are one, the other takes his place; otherwise F9 will bring him.
+
 ## Controls
 
 | Robot | Keyboard | Pad |
@@ -19,6 +21,15 @@ few seconds, because his files are read.
 | Lock on, press again to let go | middle mouse or F | LB |
 
 As a car he has GTA's driving, camera and keys. T or Y changes back, also in the air.
+
+## Starscream
+
+* T makes him the jet, already flying. It needs about 22 m of free sky above him.
+* As the jet he has GTA's flying, guns and missiles. The wheels start folded in; GTA's key for them (G) and its hover mode work as in any Raiju.
+* T in the air makes him the robot, who falls and lands unhurt; T on the way down makes him the jet again.
+* A jet that is destroyed ends him, and you stand on the ground below as yourself.
+* His gun is quick and his other weapon fires rockets. He is about 9 m tall, so his blows reach far. A post he swings goes over people close to him.
+* He has no voice pack: remarks are the player's own.
 
 ## Fighting
 
@@ -48,10 +59,12 @@ Jump at a wall that is flat across his whole width, about 4 m, and keep pushing 
 
 | Setting | Usual | |
 |---|---|---|
-| `character` | `BumbleBee` | others need their own parts pack and are untested |
+| `character` | `BumbleBee` | who F9 brings first: `BumbleBee` or `Starscream` |
 | `key` | `F9` | F1 to F12, a letter or a digit |
+| `next` | `F10` | the next character |
 | `car` | `phoenix` | GTA's model name of his vehicle form; `none`: the original's own car and driving |
 | `paint`, `stripes` | `255 170 8`, `12 12 12` | red green blue |
+| `starscream_car`, `_paint`, `_stripes` | `raiju`, `66 80 92`, `30 34 40` | the same for Starscream; `none` (the original's own flying) is untested |
 | `fight` | `yes` | `no`: he hurts nobody and nobody notices him |
 | `map` | filled in | the folder with GTA's collision |
 | `sound`, `volume` | `yes`, `0.5` | his own sounds, 0 to 1 |
@@ -72,7 +85,7 @@ scripts/Build.ps1
 scripts/Install.ps1
 ```
 
-Which piece goes where on him is set in `tools/part-pack/kits/BumbleBee.json` and was fitted to the phoenix. Other cars work, but may sit less well.
+Which piece goes where is set in `tools/part-pack/kits/BumbleBee.json` and `Starscream.json`, fitted to the phoenix and the raiju. Others work, but may sit less well.
 
 ### More cars in traffic
 

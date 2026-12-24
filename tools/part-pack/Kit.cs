@@ -34,6 +34,10 @@ sealed class Kit
     readonly Func<string, Vector2, Vector3> colour;
     /// GTA's car in his own: metres forward and up.
     public float Forward, Up;
+    /// A plane: it has no road to stand on, and lies on his jet by its outline. `Up` is then from the place the library reports to GTA's.
+    public readonly bool Flies;
+    /// How much bigger than a car.
+    float scale = 1;
     readonly Dictionary<(string, string, string), Look> looks = new();
     readonly Textures textures;
 
@@ -45,6 +49,22 @@ sealed class Kit
         poses = JsonDocument.Parse(File.ReadAllBytes(posesFile)).RootElement;
         recipe = JsonDocument.Parse(File.ReadAllBytes(recipeFile)).RootElement;
         colour = textures.Colour;
+        Flies = recipe.TryGetProperty("flies", out var f) && f.GetBoolean();
+        // Flaps that hang open in GTA's model: degrees about the plane's length, at their hinge.
+        if (recipe.TryGetProperty("shut", out var shut))
+            foreach (var x in shut.EnumerateObject())
+            {
+                var hinge = car.Bones[x.Name].TranslationVector;
+                var q = Quaternion.RotationAxis(Vector3.UnitY, x.Value.GetSingle() * MathF.PI / 180);
+                foreach (var g in car.Groups.Where(g => g.Bone == x.Name))
+                {
+                    g.P = g.P.Select(p => Turn(p - hinge, q) + hinge).ToList();
+                    g.N = g.N.Select(n => Turn(n, q)).ToList();
+                    g.T = g.T.Select(t => new Vector4(Turn(new Vector3(t.X, t.Y, t.Z), q), t.W)).ToList();
+                }
+            }
+        // What is not there in flight.
+        if (recipe.TryGetProperty("away", out var away)) foreach (var b in away.EnumerateArray()) car.Groups.RemoveAll(g => g.Bone == b.GetString());
     }
 
     // ---- materials
@@ -57,6 +77,7 @@ sealed class Kit
         string Map(string name, string usage, string other) => car.Textures.TryGetValue(name, out var t) ? textures.FromGame(t, usage) : other;
         if (g.Shader == "vehicle_badges" && car.Textures.TryGetValue(M("DiffuseSampler"), out var badge)) l = new(textures.Badge(badge, g.Paint, g.Under), Textures.Bright, Textures.Flat, 160, 1.0f, 0);
         else if (g.Shader.Contains("licenseplate") && car.Textures.TryGetValue("plate01", out var back) && car.Textures.TryGetValue("vehicle_generic_plate_font", out var font)) l = new(textures.Plate(back, font, plate), Textures.Dull, Map("plate01_n", "NORMAL", Textures.Flat), 60, 0.5f, 1);
+        else if (g.Shader == "vehicle_paint8" && car.Textures.TryGetValue(M("DiffuseSampler"), out var wear) && car.Textures.TryGetValue(M("SnowSampler0"), out var strips)) l = new(textures.Skin(wear, strips, g.Paint == 2 ? 2 : 1), Textures.Bright, Map(M("BumpSampler"), "NORMAL", Textures.Flat), 90, 0.55f, 1);
         else if (g.Shader.StartsWith("vehicle_paint") && g.Paint == 2) l = new(Textures.Stripes, Textures.Bright, Textures.Flat, 160, 1.0f, 0);
         else if (g.Shader.StartsWith("vehicle_paint")) l = new(Textures.Paint, Textures.Bright, Textures.Flat, 160, 1.0f, 0);
         // The edges of doors and lids carry the paint too.
@@ -149,6 +170,26 @@ sealed class Kit
 
     public void Run()
     {
+        if (Flies)
+        {
+            // Both by the middle of their outlines. His is there from the end of the change.
+            var (hisLo, hisHi) = Box(At("becomes_car").SelectMany(x => Points(x.Part).Select(v => Turn(v, x.Q) + x.P)));
+            var (lo, hi) = Box(car.Groups.Where(g => g.Shader.StartsWith("vehicle_paint")).SelectMany(g => g.P));
+            var to = (hisLo + hisHi) / 2 - (lo + hi) / 2;
+            scale = (hisHi.Y - hisLo.Y) / 4.7f;
+            (Forward, Up) = (to.Y, to.Z);
+            foreach (var moment in new[] { "becomes_car", "car" })
+            {
+                // He may be higher or lower at another moment.
+                float height = poses.GetProperty("height").GetProperty(moment).GetSingle();
+                Up = to.Z - poses.GetProperty("height").GetProperty("becomes_car").GetSingle() + height;
+                Split(moment, new(), new());
+            }
+            Up = to.Z - poses.GetProperty("height").GetProperty("becomes_car").GetSingle();
+            Console.WriteLine($"  GTA's plane: {Forward:0.000} m forward of the place he reports, {Up:0.000} m up; {hi.Y - lo.Y:0.0} m long, his {hisHi.Y - hisLo.Y:0.0}");
+            Robot(new(), 1);
+            return;
+        }
         // The car's wheels tell where it stands: middle between the axles, and the ground.
         var own = At("car").Where(x => Round(x.Part, out _, out _, out var r) && r > 0.25f).Select(x => { Round(x.Part, out var m, out _, out var r); return (At: Turn(m, x.Q) + x.P, R: r); }).ToList();
         if (own.Count < 4) throw new Exception($"His car has {own.Count} wheels");
@@ -171,7 +212,7 @@ sealed class Kit
         // Wheels first. A part that is there four times is one wheel, seen from its own side.
         foreach (var (part, q, p) in there)
         {
-            if (!Round(part, out var m, out _, out var r) || r < 0.25f || !done.Add(part)) continue;
+            if (Flies || !Round(part, out var m, out _, out var r) || r < 0.25f || !done.Add(part)) continue;
             var at = Turn(m, q) + p;
             var name = wheels.MinBy(w => (w.Value + to - at).Length()).Key;
             var target = there.Count(x => x.Part == part) > 1 ? at : wheels[name] + to;
@@ -193,16 +234,16 @@ sealed class Kit
                 float area = n.Length() / 2;
                 if (area < 1e-7f) continue;
                 n /= area * 2;
-                for (int k = 0; k < 1 + (int)(area / 0.0008f); k++) { float u = random.NextFloat(0, 1), v = random.NextFloat(0, 1); if (u + v > 1) (u, v) = (1 - u, 1 - v); samples.Add((x + (y - x) * u + (z - x) * v, n, part)); }
+                for (int k = 0; k < 1 + (int)(area / (0.0008f * scale * scale)); k++) { float u = random.NextFloat(0, 1), v = random.NextFloat(0, 1); if (u + v > 1) (u, v) = (1 - u, 1 - v); samples.Add((x + (y - x) * u + (z - x) * v, n, part)); }
             }
         var shell = car.Groups.Where(g => Seen(g) && !g.Bone.StartsWith("wheel") && !g.Bone.StartsWith("hub") && !(Inner(g) && !g.Bone.StartsWith("door")) && g.Bone is not ("steeringwheel" or "extra_ten" or "extra_11")).ToList();
         var (hisLo, hisHi) = Box(samples.Select(s => s.P));
         var (carLo, carHi) = Box(shell.Where(g => g.Shader.StartsWith("vehicle_paint")).SelectMany(g => g.P));
         Vector3 Fit(Vector3 v) { var k = (v - carLo) / (carHi - carLo); return hisLo + k * (hisHi - hisLo); }
-        var grid = samples.GroupBy(s => Cell(s.P)).ToDictionary(g => g.Key, g => g.ToArray());
+        var grid = samples.Select(s => (P: s.P / scale, s.N, s.Part)).GroupBy(s => Cell(s.P)).ToDictionary(g => g.Key, g => g.ToArray());
         foreach (var g in shell)
         {
-            var fine = Finer(g, 0.22f);
+            var fine = Finer(g, Flies ? 0.5f : 0.22f);
             var pick = new Part?[fine.Index.Count / 3];
             var area = new float[pick.Length];
             for (int t = 0; t < pick.Length; t++)
@@ -210,13 +251,13 @@ sealed class Kit
                 Vector3 a = fine.P[fine.Index[t * 3]], b = fine.P[fine.Index[t * 3 + 1]], c = fine.P[fine.Index[t * 3 + 2]], n = Vector3.Cross(b - a, c - a);
                 area[t] = n.Length() / 2;
                 if (area[t] > 0) n.Normalize();
-                pick[t] = Nearest(grid, Fit((a + b + c) / 3), n);
+                pick[t] = Nearest(grid, Fit((a + b + c) / 3) / scale, n);
             }
             // Small things that hang together, such as a handle or a lamp, stay in one piece.
             foreach (var piece in Pieces(fine))
             {
                 float sum = piece.Sum(t => area[t]);
-                if (sum > 0.12f && !g.Bone.StartsWith("door") && !g.Bone.StartsWith("window")) continue;
+                if (sum > 0.12f * scale && !g.Bone.StartsWith("door") && !g.Bone.StartsWith("window")) continue;
                 var most = piece.GroupBy(t => pick[t]).MaxBy(x => x.Sum(t => area[t]))!.Key;
                 foreach (var t in piece) pick[t] = most;
             }
@@ -362,14 +403,33 @@ sealed class Kit
         foreach (var panel in recipe.GetProperty("panels").EnumerateArray())
         {
             var fits = new List<(Part Part, List<Laid> Fits)>();
+            // Bigger pieces may lie further off. `whole`: not only what is painted counts.
+            float most = panel.TryGetProperty("off", out var o) ? o.GetSingle() : 0.09f;
+            bool whole = panel.TryGetProperty("whole", out var a) && a.GetBoolean();
+            // Which way of the plane has to point which way on the robot, where the outline alone cannot tell: three numbers each, and how nearly. On the plane right, forward, up,
+            // on the robot outward, to his front, up; the left piece and the left part are the mirror image.
+            var ways = panel.TryGetProperty("ways", out var list) ? list.EnumerateArray().Select(v => v.EnumerateArray().Select(x => x.GetSingle()).ToArray()).ToList() : new();
+            var pair = Named(panel.GetProperty("parts")).Select(p => { var (_, q, at) = At("robot").First(y => y.Part == p); var (lo, hi) = Box(Points(p).Select(v => Turn(v, q) + at)); return (Part: p, Q: q, Middle: (lo + hi) / 2); }).ToList();
+            List<(Vector3, Vector3, float)> Ways(Part part, string source)
+            {
+                if (ways.Count == 0) return new();
+                var (_, q, middle) = pair.First(x => x.Part == part);
+                var out_ = middle - pair.First(x => x.Part != part).Middle;
+                out_ = Vector3.Normalize(new Vector3(out_.X, out_.Y, 0));
+                bool left = middle.X < pair.First(x => x.Part != part).Middle.X;
+                var front = Vector3.Cross(Vector3.UnitZ, left ? -out_ : out_);
+                var (lo, hi) = Box(From(source).SelectMany(g => g.P));
+                float side = lo.X + hi.X < -0.1f ? -1 : 1;
+                return ways.Select(w => (Vector3.Normalize(new Vector3(w[0] * side, w[1], w[2])), Turn(Vector3.Normalize(out_ * w[3] + front * w[4] + Vector3.UnitZ * w[5]), Quaternion.Invert(q)), w.Length > 6 ? w[6] : 0.6f)).ToList();
+            }
             foreach (var part in Named(panel.GetProperty("parts")).ToList())
-                fits.Add((part, panel.GetProperty("from").EnumerateArray().Select(x => Fit(part, x.GetString()!)).ToList()));
+                fits.Add((part, panel.GetProperty("from").EnumerateArray().Select(x => Fit(part, x.GetString()!, 500, whole, Ways(part, x.GetString()!), panel.TryGetProperty("straight", out _))).ToList()));
             // A pair takes a left and a right piece, whichever way round lies better.
             bool cross = fits.Count == 2 && fits[0].Fits.Count == 2 && fits[0].Fits[1].Score + fits[1].Fits[0].Score < fits[0].Fits[0].Score + fits[1].Fits[1].Score;
             for (int i = 0; i < fits.Count; i++)
             {
                 var f = fits.Count == fits[i].Fits.Count ? fits[i].Fits[cross ? 1 - i : i] : fits[i].Fits.MinBy(x => x.Score)!;
-                if (f.Score > 0.09f) throw new Exception($"{fits[i].Part.Name}: {f.Source} lies {f.Score * 100:0.0} cm off");
+                if (f.Score > most) throw new Exception($"{fits[i].Part.Name}: {f.Source} lies {f.Score * 100:0.0} cm off");
                 Panel(fits[i].Part, f);
             }
         }
@@ -379,6 +439,25 @@ sealed class Kit
     /// "wing_lf-vehicle_mesh+boot": those bones' surfaces, without a material.
     List<GameCar.Group> From(string source)
     {
+        // "@fin": the triangles of some bones within a box, or of one texture there.
+        if (source.StartsWith('@'))
+        {
+            var c = recipe.GetProperty("cuts").GetProperty(source[1..]);
+            Vector3 V(string n) { var v = c.GetProperty(n).EnumerateArray().Select(x => x.GetSingle()).ToArray(); return new(v[0], v[1], v[2]); }
+            var (lo, hi, of) = (V("lo"), V("hi"), c.GetProperty("of").EnumerateArray().Select(x => x.GetString()).ToHashSet());
+            var texture = c.TryGetProperty("texture", out var t) ? t.GetString() : null;
+            bool In(Vector3 p) => Vector3.Min(p, lo) == lo && Vector3.Max(p, hi) == hi;
+            var cut = new List<GameCar.Group>();
+            foreach (var g in car.Groups.Where(g => of.Contains(g.Bone) && Seen(g) && (texture == null || g.Maps.GetValueOrDefault("DiffuseSampler") == texture)))
+            {
+                var index = Enumerable.Range(0, g.Index.Count / 3).Where(k => In(g.P[g.Index[k * 3]]) && In(g.P[g.Index[k * 3 + 1]]) && In(g.P[g.Index[k * 3 + 2]])).SelectMany(k => g.Index.GetRange(k * 3, 3)).ToList();
+                if (index.Count == 0) continue;
+                // Only the corners that are used: the fit goes by them.
+                var used = index.Distinct().ToList(); var at = used.Select((i, k) => (i, k)).ToDictionary(x => x.i, x => x.k);
+                cut.Add(new GameCar.Group { Shader = g.Shader, Bone = g.Bone, Maps = g.Maps, Paint = g.Paint, Under = g.Under, P = used.Select(i => g.P[i]).ToList(), N = used.Select(i => g.N[i]).ToList(), Uv = used.Select(i => g.Uv[i]).ToList(), T = used.Select(i => g.T[i]).ToList(), Index = index.Select(i => at[i]).ToList() });
+            }
+            return cut.Count > 0 ? cut : throw new Exception($"nothing in {source}");
+        }
         var bones = source.Split('+').Select(s => s.Split('-')).ToDictionary(s => s[0], s => s[1..]);
         var found = car.Groups.Where(g => bones.TryGetValue(g.Bone, out var without) && !without.Contains(g.Shader) && Seen(g)).ToList();
         foreach (var b in bones.Keys) if (!found.Any(g => g.Bone == b)) throw new Exception($"GTA's car has no {b}");
@@ -468,7 +547,7 @@ sealed class Kit
             return f.Count == 0 ? null : $"{x.Part.Name[..11]} at {m.X:0.00} {m.Y:0.00} {m.Z:0.00} size {hi.X - lo.X:0.00} {hi.Y - lo.Y:0.00} {hi.Z - lo.Z:0.00}: " + string.Join(", ", f.Select(l => $"{l.Source} {l.Score * 100:0.0} cm x{l.Size.X:0.0}"));
         })) if (line != null) Console.WriteLine(line);
     }
-    Laid Fit(Part part, string source, int points = 500)
+    Laid Fit(Part part, string source, int points = 500, bool whole = false, List<(Vector3 Way, Vector3 Aim, float Least)>? ways = null, bool straight = false)
     {
         var random = new Random(2);
         List<(Vector3 P, Vector3 N)> Sample(IEnumerable<(Vector3, Vector3, Vector3)> triangles, int count)
@@ -487,18 +566,21 @@ sealed class Kit
         // Only what is painted counts on his side.
         var painted = part.Geos.SelectMany(g => Enumerable.Range(0, g.Index.Count / 3).Where(t =>
         {
+            if (whole) return true;
             var c = colour(part.Base, (g.Uv[g.Index[t * 3]] + g.Uv[g.Index[t * 3 + 1]] + g.Uv[g.Index[t * 3 + 2]]) / 3);
-            return Textures.IsPaint(c);
+            return textures.IsPaint(c);
         }).Select(t => (g.P[g.Index[t * 3]], g.P[g.Index[t * 3 + 1]], g.P[g.Index[t * 3 + 2]]))).ToList();
         var best = new Laid(source, float.MaxValue, default, new(), v => v, v => v);
         if (painted.Sum(t => Vector3.Cross(t.Item2 - t.Item1, t.Item3 - t.Item1).Length()) < 0.1f) return best;
         var his = Sample(painted, points);
         {
             var groups = From(source);
-            var paint = groups.Where(g => g.Shader.StartsWith("vehicle_paint")).SelectMany(g => Enumerable.Range(0, g.Index.Count / 3).Select(t => (g.P[g.Index[t * 3]], g.P[g.Index[t * 3 + 1]], g.P[g.Index[t * 3 + 2]]))).ToList();
+            var paint = groups.Where(g => whole || g.Shader.StartsWith("vehicle_paint")).SelectMany(g => Enumerable.Range(0, g.Index.Count / 3).Select(t => (g.P[g.Index[t * 3]], g.P[g.Index[t * 3 + 1]], g.P[g.Index[t * 3 + 2]]))).ToList();
             var cars = Sample(paint, points);
             var (a, b) = (Axes(cars.Select(x => x.P).ToList()), Axes(his.Select(x => x.P).ToList()));
             (float Lo, float Hi)[] Ends(List<(Vector3 P, Vector3 N)> v, Vector3[] ax) => ax.Select(x => (v.Min(p => Vector3.Dot(p.P, x)), v.Max(p => Vector3.Dot(p.P, x)))).ToArray();
+            // As round as it is long, a piece has no axes of its own: then the plane's.
+            if (straight) a = new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
             var (ea, eb) = (Ends(cars, a), Ends(his, b));
             Vector3 Mid(Vector3[] ax, (float Lo, float Hi)[] e) => ax[0] * ((e[0].Lo + e[0].Hi) / 2) + ax[1] * ((e[1].Lo + e[1].Hi) / 2) + ax[2] * ((e[2].Lo + e[2].Hi) / 2);
             Vector3 ma = Mid(a, ea), mb = Mid(b, eb);
@@ -516,6 +598,7 @@ sealed class Kit
                     if (size < 0.45f || size > 1.6f) continue;
                     Vector3 Map(Vector3 v) { var d = v - ma; return mb + to[0] * (Vector3.Dot(d, a[0]) * scale[0]) + to[1] * (Vector3.Dot(d, a[1]) * scale[1]) + to[2] * (Vector3.Dot(d, a[2]) * scale[2]); }
                     Vector3 Dir(Vector3 v) => Vector3.Normalize(to[0] * Vector3.Dot(v, a[0]) + to[1] * Vector3.Dot(v, a[1]) + to[2] * Vector3.Dot(v, a[2]));
+                    if (ways?.Any(w => Vector3.Dot(Dir(w.Way), w.Aim) < w.Least) == true) continue;
                     var moved = cars.Select(x => (P: Map(x.P), N: Dir(x.N))).ToList();
                     var shift = Vector3.Zero;
                     float score = 0;

@@ -38,7 +38,7 @@ fn main() {
             let s = l.state().unwrap();
             let at = Quat::from_array(s.rotation) * Vec3::Z * if what == "strike" { 3. } else { 14. } + Vec3::from(s.position);
             let someone = fight::Someone { id: 1, middle: space::to_gta(at) + Vec3::Z, half: 1., radius: 1., ahead: Vec3::ZERO, solid: true, near: true };
-            l.set_targets(&someone.targets(Vec3::ZERO).collect::<Vec<_>>()).unwrap();
+            l.set_targets(&someone.targets(Vec3::ZERO, 3.6).collect::<Vec<_>>()).unwrap();
             l.set_aim(Some((at + Vec3::Y).to_array()), true).unwrap();
             let look = |s: &State| { let q = Quat::from_array(s.rotation); (Vec3::from(s.position) + q * Vec3::new(10., 5., 2.), Vec3::from(s.position) + q * Vec3::new(0., 2.5, 6.)) };
             let (eye, at) = look(&s);

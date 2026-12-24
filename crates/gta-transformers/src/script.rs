@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::time::Instant;
 use tf_host::abi::{Input, button};
 use tf_host::effects::Sheet;
-use tf_host::engine::{Carried, Event, Form, Frame, Job};
+use tf_host::engine::{Carried, Event, Form, Frame, Job, Role};
 use tf_host::fight::Around;
 
 /// The engine's two ends. One per process, for as long as it runs.
@@ -38,9 +38,23 @@ impl Link {
         self.stop = !self.hung && matches!(self.jobs.try_send(Job::Stop), Err(TrySendError::Full(_)));
     }
 }
+#[derive(Clone)]
 pub struct Model {
     pub name: String,
     pub count: usize,
+}
+/// One the player can become.
+pub struct Part {
+    pub name: String,
+    pub models: Vec<Model>,
+    pub gone: Vec<String>,
+    /// His effects: GTA's dictionary, and the pictures in it.
+    pub dictionary: String,
+    pub pictures: Vec<String>,
+    /// How far GTA's vehicle is ahead of his own, and above it.
+    pub offset: [f32; 2],
+    /// His radio voice, when there is a pack for it. The one who is on has it in `Script::voice`.
+    pub voice: Option<Voice>,
 }
 struct Props {
     hash: u64,
@@ -183,6 +197,12 @@ pub struct Script<'a> {
     blows: [u32; 2],
     /// His radio voice, when there is a pack for it; and how many of its lines this session has written to the log.
     pub voice: Option<Voice>,
+    /// Everybody in the pack, who is on now, and what the engine still has to be told about him.
+    cast: Vec<Part>,
+    turn: usize,
+    role: Option<Box<Role>>,
+    /// Since when the next one waits for his entrance.
+    entrance: Option<f64>,
     spoken: u32,
     loaded: bool,
 }
@@ -199,13 +219,42 @@ const STAND_STILL: u64 = 0xC572E06A;
 /// So long an arrest that cannot be shaken off is put up with (s).
 const CUFFED: f64 = 3.;
 const FINISHED: i32 = 7;
+/// How far up a flyer goes while he changes, and a little more **[18 m, measured]**.
+const TAKE_OFF: f32 = 22.;
 
 impl<'a> Script<'a> {
     pub fn new(n: Natives, config: Config, models: Vec<Model>, pictures: Pictures, link: &'a mut Link, log: impl FnMut(&str) + 'a) -> Self {
-        let props = models.into_iter().map(|m| Props { hash: joaat(&m.name), count: m.count, objects: vec![], shown: 0 }).collect();
+        let props = props(&models);
         // Left over when GTA restarted the script (another story was loaded).
         link.end_session();
-        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], voice: None, spoken: 0, loaded: false }
+        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], voice: None, cast: vec![], turn: 0, role: None, entrance: None, spoken: 0, loaded: false }
+    }
+    /// Everybody he can be. `first` is on.
+    pub fn cast(&mut self, cast: Vec<Part>, first: usize) {
+        (self.cast, self.turn) = (cast, first);
+        self.take_part();
+    }
+    /// From now on he is `turn`. Nothing of the one before may be left.
+    fn take_part(&mut self) {
+        let Some(p) = self.cast.get_mut(self.turn) else { return };
+        self.config.become_(&p.name);
+        [self.config.ahead, self.config.up] = p.offset;
+        self.voice = p.voice.take();
+        (self.props, self.pictures) = (props(&p.models), Pictures::new(&p.dictionary, &p.pictures));
+        self.role = Some(Box::new(Role { character: p.name.clone(), models: p.models.iter().map(|m| m.name.clone()).collect(), gone: p.gone.clone(), pictures: p.pictures.clone() }));
+    }
+    /// The key for the next one. If somebody is there, the next one takes his place.
+    pub fn next(&mut self, now: f64) {
+        if self.cast.len() < 2 { self.n.say("There is nobody else in the parts pack."); return }
+        let on = !matches!(self.state, State::Off) || self.entrance.is_some();
+        self.leave("");
+        let was = self.turn;
+        self.cast[was].voice = self.voice.take();
+        self.turn = (was + 1) % self.cast.len();
+        self.take_part();
+        let name = self.config.character.clone();
+        self.log(&format!("{name} is next"));
+        if on { self.entrance = Some(now) } else { self.n.say(&format!("{name} is next.")) }
     }
     pub fn active(&self) -> bool { matches!(self.state, State::Active(_)) }
     #[cfg(test)]
@@ -230,7 +279,7 @@ impl<'a> Script<'a> {
         if starting {
             if n.is(h::IS_PED_IN_ANY_VEHICLE, &[p, 1]) { return Some("get out of the vehicle first") }
             if n.is(h::IS_PED_RAGDOLL, &[p]) { return Some("get up first") }
-            if n.call(h::GET_INTERIOR_FROM_ENTITY, &[p]) != 0 { return Some("go outside first: he is five metres tall") }
+            if n.call(h::GET_INTERIOR_FROM_ENTITY, &[p]) != 0 { return Some("go outside first: he is far too tall") }
         }
         None
     }
@@ -305,7 +354,8 @@ impl<'a> Script<'a> {
             State::Off => {
                 // What is said now is for the log only.
                 let _ = self.drain();
-                if toggled { self.begin(now) }
+                // The player needs a moment to stand on his own feet.
+                if toggled { self.entrance = None; self.begin(now) } else if self.entrance.is_some_and(|t| now - t > 0.3) { self.entrance = None; self.begin(now) }
             }
             State::Loading { since, .. } => {
                 // A second press right away is impatience, not a change of mind.
@@ -378,6 +428,10 @@ impl<'a> Script<'a> {
             self.log(&format!("loading took too long: engine ready {}, {missing} models missing, session asked {}", self.link.ready, asked.is_some()));
             return self.leave("Loading took too long. See GtaTransformers/log.txt.");
         }
+        if let Some(role) = self.role.take() && let Err(TrySendError::Full(Job::Become(role)) | TrySendError::Disconnected(Job::Become(role))) = self.link.jobs.try_send(Job::Become(role)) {
+            self.role = Some(role);
+            return;
+        }
         if !self.link.ready && !self.link.loading {
             self.link.loading = self.link.jobs.try_send(Job::Load).is_ok();
         }
@@ -429,7 +483,7 @@ impl<'a> Script<'a> {
             damage: n.is(h::GET_ENTITY_CAN_BE_DAMAGED, &[p]),
         };
         let yaw = n.vector(h::GET_GAMEPLAY_CAM_ROT, &[2]).z.to_radians();
-        let mut camera = Camera::new(if yaw.is_finite() { yaw } else { 0. }, &frame);
+        let mut camera = Camera::new(if yaw.is_finite() { yaw } else { 0. }, &frame, &self.config.body);
         let fight = Fight::new(n, &self.config, ped, self.props.iter().flat_map(|p| p.objects.iter().copied()), self.last);
         hold(n, ped, fight.on());
         n.call(h::SET_PED_CAN_RAGDOLL, &[p, 0]);
@@ -461,7 +515,7 @@ impl<'a> Script<'a> {
         let State::Active(a) = &mut self.state else { return };
         if ped != a.player.ped { return self.leave("Back to normal: this is another character.") }
         let paused = self.n.is(h::IS_PAUSE_MENU_ACTIVE, &[]);
-        if a.wheel.is_none() { controls::mute(&self.n) } else if !paused { controls::lend(&self.n) }
+        if a.wheel.is_none() { controls::mute(&self.n) } else if !paused { controls::lend(&self.n, self.config.body.flies) }
         // What was asked for has long been answered: the game never waits for the library.
         let fresh = match self.drain() { Ok(f) => f, Err(why) => return self.leave(&format!("Back to normal: {why}")) };
         let model = self.model();
@@ -504,7 +558,9 @@ impl<'a> Script<'a> {
         let wants = c.input.buttons & button::TRANSFORM != 0;
         let idle = match a.change { Change::No => true, Change::Pressed(at) => a.sim - at > 0.5 };
         if wants && !a.held && idle && a.form != Form::Changing {
-            if a.wheel.is_some() && a.car.as_ref().is_some_and(|car| !car.room(&self.n)) { self.n.say("There is no room to stand up here.") } else { a.change = Change::Pressed(a.sim) }
+            let up = a.frame.position + Vec3::Z * 2.;
+            if a.wheel.is_some() && a.car.as_ref().is_some_and(|car| !car.room(&self.n)) { self.n.say("There is no room to stand up here.") }
+            else if a.wheel.is_none() && self.config.body.flies && self.n.blocked(up, up + Vec3::Z * TAKE_OFF, ped).is_some() { self.n.say("There is no room to take off here.") } else { a.change = Change::Pressed(a.sim) }
         }
         a.held = wants;
         // Up to half a second after he has his other form.
@@ -563,7 +619,7 @@ impl<'a> Script<'a> {
         if a.wheel.is_some() && let Some(car) = &a.car && self.n.exists(car.id) {
             let c = car.now(&self.n);
             let ahead = c.rotation * Vec3::Y;
-            a.frame = Frame { position: c.ground, safe: c.ground, velocity: c.velocity, heading: (-ahead.x).atan2(ahead.y).to_degrees(), rotation: c.rotation, drift: Vec3::ZERO, dead: a.frame.dead, ..std::mem::take(&mut a.frame) };
+            a.frame = Frame { position: c.ground, safe: if self.config.body.flies { a.frame.safe } else { c.ground }, velocity: c.velocity, heading: (-ahead.x).atan2(ahead.y).to_degrees(), rotation: c.rotation, drift: Vec3::ZERO, dead: a.frame.dead, ..std::mem::take(&mut a.frame) };
         }
         let shift = a.frame.drift * behind.clamp(-0.05, COAST);
         let mut seen = light(&a.frame);
@@ -676,7 +732,11 @@ impl<'a> Script<'a> {
                 let wheel = a.wheel.is_some() && (story || dead);
                 if a.wheel.is_some() && !wheel { n.call(h::CLEAR_PED_TASKS_IMMEDIATELY, &[p]); }
                 if let Some(car) = a.car.take() { if wheel { car.give_away(n) } else { car.remove(n) } }
-                if !story && !wheel { n.leap(ped, ground_for(n, if a.frame.safe.is_finite() && a.frame.safe != Vec3::ZERO { a.frame.safe } else { a.player.position - Vec3::Z })) }
+                // From the sky down to the street, not from up there.
+                let (at, wings) = (a.frame.position, self.config.body.flies);
+                let below = if wings && at.is_finite() { n.ground(at + Vec3::Z).map(|z| at.with_z(z)) } else { None };
+                let safe = below.or(Some(a.frame.safe).filter(|s| s.is_finite() && *s != Vec3::ZERO)).unwrap_or(a.player.position - Vec3::Z);
+                if !story && !wheel { n.leap(ped, ground_for(n, safe)) }
                 n.call(h::SET_ENTITY_HEADING, &[p, f(if a.frame.heading.is_finite() { a.frame.heading } else { a.player.heading })]);
                 n.call(h::SET_ENTITY_COLLISION, &[p, 1, 1]);
                 n.call(h::FREEZE_ENTITY_POSITION, &[p, 0]);
@@ -714,7 +774,10 @@ impl Active {
     /// He is a car: from here on it is GTA's.
     fn get_in(&mut self, n: &Natives, model: u64, config: &Config) {
         if model == 0 { return }
-        if !self.car.as_ref().is_some_and(|c| n.exists(c.id)) { self.car = Car::new(n, model, config, self.frame.position + Vec3::Z * CAR_ABOVE, self.frame.heading) }
+        if self.car.as_ref().is_none_or(|c| c.wreck(n)) {
+            if let Some(c) = self.car.take() { c.remove(n) }
+            self.car = Car::new(n, model, config, self.frame.position + Vec3::Z * CAR_ABOVE, self.frame.heading);
+        }
         let Some(car) = &mut self.car else { return };
         car.take_over(n, self.player.ped, self.frame.position, self.frame.rotation, self.frame.velocity);
         self.camera.lend(n, self.frame.heading);
@@ -725,10 +788,11 @@ impl Active {
         self.wheel = None;
         n.call(h::RESET_ENTITY_ALPHA, &[i(self.player.ped)]);
         hold(n, self.player.ped, self.fight.on());
-        match &self.car { Some(c) if n.exists(c.id) => c.park(n), _ => self.car = None }
+        match &self.car { Some(c) if !c.wreck(n) => c.park(n), _ => if let Some(c) = self.car.take() { c.remove(n) } }
         self.camera.take_back(n, &self.frame);
     }
 }
+fn props(models: &[Model]) -> Vec<Props> { models.iter().map(|m| Props { hash: joaat(&m.name), count: m.count, objects: vec![], shown: 0 }).collect() }
 /// The player out of sight and out of the way, wherever he was. In a fight he can still be hit: he stands in for the robot.
 fn hold(n: &Natives, ped: i32, solid: bool) {
     let p = i(ped);

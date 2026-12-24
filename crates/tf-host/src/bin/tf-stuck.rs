@@ -28,7 +28,7 @@ fn all() -> i32 {
         let mut next = |n: u32| { r ^= r << 13; r ^= r >> 7; r ^= r << 17; (r >> 20) as u32 % n };
         let centre = Vec3::new(x + next(120) as f32 - 60., y + next(120) as f32 - 60., 0.);
         // The ground is somewhere between the sea and the top of Mount Chiliad.
-        let Some((patch, z)) = (0..6).rev().find_map(|k| { let p = world.patch(centre + Vec3::Z * (k as f32 * 150. + 60.), 110.); let z = p.ground(centre + Vec3::Z * 1000., 2000.)?; Some((p, z)) }) else { println!("no ground at {name}"); continue };
+        let Some((patch, z)) = (0..6).rev().find_map(|k| { let p = world.patch(centre + Vec3::Z * (k as f32 * 150. + 60.), 110., 60.); let z = p.ground(centre + Vec3::Z * 1000., 2000.)?; Some((p, z)) }) else { println!("no ground at {name}"); continue };
         let origin = centre.with_z(z);
         let faces = world.triangles(&patch, origin);
         l.set_world(&faces).unwrap();
