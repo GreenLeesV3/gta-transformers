@@ -111,10 +111,12 @@ pub fn lend(n: &Natives, armed: bool) {
     let player = n.call(h::PLAYER_ID, &[]) as u64;
     n.call(h::DISABLE_PLAYER_FIRING, &[player, 1]);
 }
-/// GTA hears nothing of this while he is a Transformer, except its pause menu.
-pub fn mute(n: &Natives) {
+/// GTA hears nothing of this while he is a Transformer, except its pause menu and its telephone.
+pub fn mute(n: &Natives, phone: bool) {
     for group in 0..=2 { n.call(h::DISABLE_ALL_CONTROL_ACTIONS, &[group]); }
     for control in [199, 200] { n.call(h::ENABLE_CONTROL_ACTION, &[0, control, 1]); }
+    // 27 takes it out, 172 to 181 are its arrows, buttons and wheel.
+    for group in [0, 2] { for control in std::iter::once(27).chain((172..=181).filter(|_| phone)) { n.call(h::ENABLE_CONTROL_ACTION, &[group, control, 1]); } }
     let player = n.call(h::PLAYER_ID, &[]) as u64;
     n.call(h::DISABLE_PLAYER_FIRING, &[player, 1]);
 }

@@ -2,6 +2,9 @@
 
 ## Since 0.1.0
 
+* **Blackout.** GTA's Iron Mule is his helicopter, flown by GTA; its cockpit, engines, sponsons, tail and six rotor blades are on the robot, in one paint.
+* **An app on GTA's phone**, *Transformers*, to become one of them, change to another or go back to normal. For GTA V Enhanced 1.0.1158.16; other versions keep
+  the keys. `phone = no` takes it off.
 * **Starscream.** GTA's Raiju is his jet, flown by GTA; its wings, fins, nozzles, stars and paint are on the robot. He changes in the air, falls, lands on his feet
   or becomes the jet again. F10 brings the next character.
 * He picks up people, vehicles and loose things, carries them over his head and throws them; posts can be swung.

@@ -6,6 +6,7 @@ use crate::car::Car;
 use crate::config::Config;
 use crate::controls::{self, Keys};
 use crate::fight::Fight;
+use crate::phone::{Choice, Phone};
 use crate::voice::Voice;
 use crate::natives::{Natives, b, f, hash as h, i, joaat};
 use glam::Vec3;
@@ -205,6 +206,7 @@ pub struct Script<'a> {
     entrance: Option<f64>,
     spoken: u32,
     loaded: bool,
+    phone: Phone,
 }
 const CREATE_PER_FRAME: usize = 16;
 /// How long he moves on by himself when nothing is ready.
@@ -227,7 +229,7 @@ impl<'a> Script<'a> {
         let props = props(&models);
         // Left over when GTA restarted the script (another story was loaded).
         link.end_session();
-        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], voice: None, cast: vec![], turn: 0, role: None, entrance: None, spoken: 0, loaded: false }
+        Self { n, config, link, props, pictures, state: State::Off, log: Box::new(log), last: 0., timing: Timing::default(), short: false, after: None, hitches: 0, blows: [0; 2], voice: None, cast: vec![], turn: 0, role: None, entrance: None, spoken: 0, loaded: false, phone: Phone::default() }
     }
     /// Everybody he can be. `first` is on.
     pub fn cast(&mut self, cast: Vec<Part>, first: usize) {
@@ -248,13 +250,31 @@ impl<'a> Script<'a> {
         if self.cast.len() < 2 { self.n.say("There is nobody else in the parts pack."); return }
         let on = !matches!(self.state, State::Off) || self.entrance.is_some();
         self.leave("");
-        let was = self.turn;
-        self.cast[was].voice = self.voice.take();
-        self.turn = (was + 1) % self.cast.len();
-        self.take_part();
+        self.change((self.turn + 1) % self.cast.len());
         let name = self.config.character.clone();
-        self.log(&format!("{name} is next"));
         if on { self.entrance = Some(now) } else { self.n.say(&format!("{name} is next.")) }
+    }
+    /// From now on he is another one. Nobody is there now.
+    fn change(&mut self, turn: usize) {
+        self.cast[self.turn].voice = self.voice.take();
+        self.turn = turn;
+        self.take_part();
+        self.log(&format!("{} is next", self.config.character));
+    }
+    /// The telephone, and what was chosen on it.
+    fn dial(&mut self, now: f64) {
+        if !self.config.phone || matches!(self.state, State::Loading { .. }) { return }
+        let names: Vec<String> = self.cast.iter().map(|p| p.name.clone()).collect();
+        let on = self.active().then_some(self.turn);
+        let choice = self.phone.tick(&self.n, now, &names, on);
+        for t in std::mem::take(&mut self.phone.notes) { self.log(&t) }
+        let Some(choice) = choice else { return };
+        self.log(&format!("chosen on the phone: {}", match choice { Choice::Be(who) => &names[who], Choice::Normal => "back to normal" }));
+        self.leave("");
+        let Choice::Be(who) = choice else { return };
+        if who != self.turn { self.change(who) }
+        // From one to the other the player needs a moment to stand on his own feet.
+        if on.is_some() { self.entrance = Some(now) } else { self.entrance = None; self.begin(now) }
     }
     pub fn active(&self) -> bool { matches!(self.state, State::Active(_)) }
     #[cfg(test)]
@@ -350,6 +370,7 @@ impl<'a> Script<'a> {
         self.last = now;
         if self.link.stop { self.link.end_session() }
         self.look_after(now);
+        self.dial(now);
         match &self.state {
             State::Off => {
                 // What is said now is for the log only.
@@ -515,7 +536,7 @@ impl<'a> Script<'a> {
         let State::Active(a) = &mut self.state else { return };
         if ped != a.player.ped { return self.leave("Back to normal: this is another character.") }
         let paused = self.n.is(h::IS_PAUSE_MENU_ACTIVE, &[]);
-        if a.wheel.is_none() { controls::mute(&self.n) } else if !paused { controls::lend(&self.n, self.config.body.flies) }
+        if a.wheel.is_none() { controls::mute(&self.n, self.phone.up) } else if !paused { controls::lend(&self.n, self.config.body.flies) }
         // What was asked for has long been answered: the game never waits for the library.
         let fresh = match self.drain() { Ok(f) => f, Err(why) => return self.leave(&format!("Back to normal: {why}")) };
         let model = self.model();
@@ -550,6 +571,8 @@ impl<'a> Script<'a> {
         }
         a.play += f64::from(dt);
         let mut c = controls::read(&self.n, keys, &self.config, a.form, dt);
+        // The phone in his hand has the buttons; he can still walk.
+        if self.phone.up { c.input.buttons = 0 }
         let carried = a.car.as_ref().filter(|car| a.wheel.is_some() && self.n.exists(car.id)).map(|car| car.now(&self.n));
         // GTA drives: the library only hears of the change.
         if a.wheel.is_some() { c.input = Input { buttons: c.input.buttons & button::TRANSFORM, ..Default::default() } }
@@ -616,7 +639,8 @@ impl<'a> Script<'a> {
         }
         a.seen = a.frame.form;
         // Where GTA has him now counts.
-        if a.wheel.is_some() && let Some(car) = &a.car && self.n.exists(car.id) {
+        if a.wheel.is_some() && let Some(car) = &mut a.car && self.n.exists(car.id) {
+            car.wheels(&self.n);
             let c = car.now(&self.n);
             let ahead = c.rotation * Vec3::Y;
             a.frame = Frame { position: c.ground, safe: if self.config.body.flies { a.frame.safe } else { c.ground }, velocity: c.velocity, heading: (-ahead.x).atan2(ahead.y).to_degrees(), rotation: c.rotation, drift: Vec3::ZERO, dead: a.frame.dead, ..std::mem::take(&mut a.frame) };

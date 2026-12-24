@@ -80,7 +80,7 @@ fn main() {
     r.change(Form::Vehicle, ground, None);
     println!("standing on its wheels, and the robot from there:");
     let foot = Vec3::new(r.last.position.x, r.last.position.y, ground);
-    let still = Carried { ground: foot + Vec3::Z * 1.9, rotation: Quat::IDENTITY, velocity: Vec3::ZERO };
+    let still = Carried { ground: foot + Vec3::Z * if tf_host::body::Body::of(&character).hovers { 0.1 } else { 1.9 }, rotation: Quat::IDENTITY, velocity: Vec3::ZERO };
     for _ in 0..60 { r.step(0, Some(still)) }
     r.say(0, ground);
     r.change(Form::Robot, ground, Some(still));

@@ -124,6 +124,33 @@ and the robot wears that vehicle's textures so both forms belong together.
   session at a time, so F10 closes one and opens the other.
 * **Not solved:** a post he swings passes over people nearer than about 11 m. The swing is the original's, for enemies of his own size.
 
+## Blackout, and a helicopter
+
+* **Which one.** `cargobob5`, the Buckingham DH-7 Iron Mule, the user's choice: it is the CH-53's shape, and his own is an MH-53. 25.8 m long, his 26.0 **[measured]**.
+  Its middle and his helicopter's differ by 1.80 m along and 1.12 m up; the pack says so **[measured]**.
+* **It hovers** (`hovers` in `body.rs`). It takes over with its blades at full speed and whatever speed he had; none is given to it. Its wheels come out below 9 m above the ground
+  and go in above 14 m **[guessed]**. Landed it stands lower than his own ever is, so the library's is kept above GTA's ground and he does not get up out of the street.
+* **Look** (`kits/Blackout.json`): his parts are big and hold several things at once, so `split` in a kit takes a box, or the largest connected piece, out of a part before a panel is
+  fitted. The cockpit's halves are on his chest, the engines, sponsons and tail on shoulders and arms, the rotor's cap on the hub, a blade on each of his six. `free` lets a
+  panel have its own size in every direction, `least` says how small it may get, `with` cuts a piece out together with another.
+* **39 of his parts are both robot and helicopter;** the other two characters share none. Those keep their own shape in the change, or scraps of the Iron Mule hang on the robot.
+* **His blades.** Six of them are only seen in the change and as the helicopter; the turning ones and the chassis are always hidden **[measured with `tf-fight`]**.
+
+## The app on GTA's phone
+
+GTA's phone is run by two scripts, `cellphone_controller` and `cellphone_flashhand`, and drawn by a Flash film for each of the three players. What follows was read from the user's own
+copy of these, version 1.0.1158.16 **[measured]**; none of it is in this project but the numbers in `phone.rs`.
+
+* The home screen has nine places. In Story Mode the ninth is empty but for one mission's tracker. A list says for each app its place, picture, page and the name of its script.
+* The plugin puts an entry of its own into that list, marks the ninth place as taken and draws the icon, each time GTA has drawn its own. From then on GTA moves to it, opens it and
+  goes back from it by itself.
+* Opened, GTA asks for a script of the app's name and waits. There is none; the plugin takes the waiting back and draws the list with the phone's own calls.
+* **These numbers move with every version of GTA.** Before anything is touched, the plugin looks for marks around them: the sizes of three lists, the names, scripts and hashes of two
+  apps, the name of the phone's sounds, and states that make sense. If one is missing there is no app, and `log.txt` says so.
+* While he is the robot, GTA's controls are off but for the pause menu and the phone. **[That GTA takes the phone out for the hidden player still has to be seen in the game.]**
+* Others have done this before, for contacts and apps of their own: [iFruitAddon2](https://github.com/Bob74/iFruitAddon2) (MIT) and
+  [iFruit Jailbreak](https://github.com/sruckstar/iFruitJailbreak). No code of theirs is used; that a missing script is harmless is known from the second.
+
 ### Beside it: a mod that brings every Online vehicle to story mode
 
 **All MP Vehicles in SP** by andre500 (sruckstar), checked in December 2026 **[source]**:

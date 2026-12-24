@@ -46,6 +46,11 @@ extern "C" const std::uint64_t* shv_call(std::uint64_t hash, const std::uint64_t
 extern "C" int shv_all(int what, int* out, int size) {
     return what == 1 ? worldGetAllPeds(out, size) : what == 2 ? worldGetAllVehicles(out, size) : worldGetAllObjects(out, size);
 }
+// One of the numbers GTA's scripts share, or nothing. Asked for by name, so that a ScriptHookV without it costs the telephone's app and not the mod.
+extern "C" std::uint64_t* shv_global(int index) {
+    static const auto get = reinterpret_cast<std::uint64_t* (*)(int)>(GetProcAddress(GetModuleHandleW(L"ScriptHookV.dll"), "?getGlobalPtr@@YAPEA_KH@Z"));
+    return get ? get(index) : nullptr;
+}
 // The worker threads run this module's code, so it may never be unloaded.
 extern "C" int shv_pin() {
     HMODULE module = nullptr;

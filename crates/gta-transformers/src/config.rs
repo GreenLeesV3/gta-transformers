@@ -27,6 +27,8 @@ pub struct Config {
     /// The original's sounds, and how loud, 0 to 1.
     pub sound: bool,
     pub volume: f32,
+    /// An app on GTA's own telephone to choose who he is.
+    pub phone: bool,
     /// He speaks through the radio, with the user's voice pack, instead of the player; and how loud, 0 to 1.
     pub voice: bool,
     pub voice_volume: f32,
@@ -41,9 +43,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         let look = |name: &str, car: &str, paint, stripes| (name.to_string(), Look { car: car.into(), paint, stripes });
-        let looks = vec![look("bumblebee", "phoenix", [255, 170, 8], [12, 12, 12]), look("starscream", "raiju", [66, 80, 92], [30, 34, 40])];
+        let looks = vec![look("bumblebee", "phoenix", [255, 170, 8], [12, 12, 12]), look("starscream", "raiju", [66, 80, 92], [30, 34, 40]), look("blackout", "cargobob5", [68, 80, 88], [40, 48, 54])];
         let Look { car, paint, stripes } = looks[0].1.clone();
-        Self { character: "BumbleBee".into(), toggle: 0x78, next: 0x79, looks, body: Body::default(), car, paint, stripes, ahead: 0., up: 0., map: String::new(), fight: true, sound: true, volume: 0.5, voice: true, voice_volume: 0.7, mouse: 1., stick: 1., invert: false, jump: 1.25, timing: true }
+        Self { character: "BumbleBee".into(), toggle: 0x78, next: 0x79, looks, body: Body::default(), car, paint, stripes, ahead: 0., up: 0., map: String::new(), fight: true, sound: true, volume: 0.5, voice: true, voice_volume: 0.7, phone: true, mouse: 1., stick: 1., invert: false, jump: 1.25, timing: true }
     }
 }
 impl Config {
@@ -88,6 +90,7 @@ impl Config {
                 // Once GTA's weapons for his; he has his own now.
                 "shot" | "blast" => Some(()),
                 "volume" => value.parse::<f32>().ok().filter(|v| (0. ..=1.).contains(v)).map(|v| c.volume = v),
+                "phone" => yes().map(|v| c.phone = v),
                 "voice" => yes().map(|v| c.voice = v),
                 "voice_volume" => value.parse::<f32>().ok().filter(|v| (0. ..=1.).contains(v)).map(|v| c.voice_volume = v),
                 "sound" => yes().map(|v| c.sound = v),

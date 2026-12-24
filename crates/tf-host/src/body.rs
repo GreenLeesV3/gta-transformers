@@ -20,17 +20,20 @@ pub struct Body {
     pub seen: [(f32, f32); 2],
     /// His other form flies.
     pub flies: bool,
+    /// And it is a helicopter: it can stand still in the air, and land.
+    pub hovers: bool,
 }
 /// GTA's numbers for a grenade's and a rocket's explosion.
 const GRENADE: u64 = 0;
 const ROCKET: u64 = 4;
 /// Sizes and speeds **[measured in the library with `tf-fight` and `tf-poses`]**, the cameras and explosions **[chosen]**.
-const BUMBLEBEE: Body = Body { tall: 5.6, wide: 2.1, run: 18., touch: 2.1, feet: 1.6, fists: 3.6, shots: [40., 200.], blast: (GRENADE, 0.27), seen: [(4.6, 11.), (1.7, 8.5)], flies: false };
-const STARSCREAM: Body = Body { tall: 9., wide: 2.6, run: 29., touch: 2.45, feet: 2.1, fists: 7., shots: [250., 170.], blast: (ROCKET, 1.), seen: [(7., 16.5), (2.4, 19.)], flies: true };
+const BUMBLEBEE: Body = Body { tall: 5.6, wide: 2.1, run: 18., touch: 2.1, feet: 1.6, fists: 3.6, shots: [40., 200.], blast: (GRENADE, 0.27), seen: [(4.6, 11.), (1.7, 8.5)], flies: false, hovers: false };
+const STARSCREAM: Body = Body { tall: 9., wide: 2.6, run: 29., touch: 2.45, feet: 2.1, fists: 7., shots: [250., 170.], blast: (ROCKET, 1.), seen: [(7., 16.5), (2.4, 19.)], flies: true, hovers: false };
+const BLACKOUT: Body = Body { tall: 9.7, wide: 3., run: 28., touch: 2.5, feet: 2.1, fists: 6., shots: [150., 150.], blast: (ROCKET, 1.), seen: [(7.3, 18.), (3., 30.)], flies: true, hovers: true };
 impl Body {
     /// Anybody not measured yet is taken for BumbleBee.
     pub fn of(character: &str) -> Self {
-        if character.eq_ignore_ascii_case("Starscream") { STARSCREAM } else { BUMBLEBEE }
+        match character.to_ascii_lowercase().as_str() { "starscream" => STARSCREAM, "blackout" => BLACKOUT, _ => BUMBLEBEE }
     }
 }
 impl Default for Body { fn default() -> Self { BUMBLEBEE } }

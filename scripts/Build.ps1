@@ -1,7 +1,7 @@
 # Builds everything the installer needs, from your own copies of both games. Nothing is written outside this project.
 param(
     [string]$GtaRoot,
-    [string[]]$Characters = @('BumbleBee', 'Starscream'),
+    [string[]]$Characters = @('BumbleBee', 'Starscream', 'Blackout'),
     # The source of the character library: read, never changed.
     [string]$Port,
     # The optimised character library. It takes about half an hour, so it is only built when asked for or missing.

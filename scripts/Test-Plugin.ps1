@@ -1,10 +1,11 @@
 # Runs the finished plugin outside GTA: a stand-in ScriptHookV with a tiny world, the real library, the real map.
 # close: switched off properly, twice. open: the game ends while he is still a Transformer.
 # fight: he shoots, strikes someone down, is hit, and is destroyed.
-# air: Starscream flies, falls, flies again, and BumbleBee takes his place (always as Starscream).
+# air: Starscream or Blackout flies, falls, flies again, and another one takes his place (Starscream if a car is asked for).
+# phone: he is chosen in the app on GTA's phone, changed for another one, and sent away.
 # ride: he changes back and forth, standing and at speed, and may not stand still for it; busy: the same with every core at work.
-# Plays that do not measure time (close, open, fight, air) can run side by side, each with its own -Folder.
-param([ValidateSet('close', 'open', 'fight', 'air', 'ride', 'busy')][string[]]$Plays = @('close', 'open', 'fight', 'air', 'ride', 'busy'), [string]$Folder = 'stage', [string]$Character = 'BumbleBee')
+# Plays that do not measure time (close, open, fight, air, phone) can run side by side, each with its own -Folder.
+param([ValidateSet('close', 'open', 'fight', 'air', 'phone', 'ride', 'busy')][string[]]$Plays = @('close', 'open', 'fight', 'air', 'phone', 'ride', 'busy'), [string]$Folder = 'stage', [string]$Character = 'BumbleBee')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Paths.ps1"
 $stage = Join-Path $project "target/$Folder"
@@ -29,9 +30,10 @@ try {
     if (Test-Path -LiteralPath $Paths.voice) { & "$PSScriptRoot/Voice-Pack.ps1" -From $Paths.voice -To "$stage/GtaTransformers" }
     $failed = 0
     foreach ($play in $Plays) {
+        $who = if ($play -eq 'air' -and $Character -eq 'BumbleBee') { 'Starscream' } else { $Character }
         "== $play"
-        [IO.File]::WriteAllText("$stage/GtaTransformers/config.ini", ($config -replace '(?m)^character =.*$', "character = $(if ($play -eq 'air') { 'Starscream' } else { $Character })"))
-        if ($play -eq 'busy') { & ./stage.exe gta-transformers.asi ride 14 } else { & ./stage.exe gta-transformers.asi $play }
+        [IO.File]::WriteAllText("$stage/GtaTransformers/config.ini", ($config -replace '(?m)^character =.*$', "character = $who"))
+        if ($play -eq 'busy') { & ./stage.exe gta-transformers.asi ride 14 $who } else { & ./stage.exe gta-transformers.asi $play $who }
         "exit code $LASTEXITCODE"
         $failed += [int]($LASTEXITCODE -ne 0)
         Get-Content GtaTransformers/log.txt | Where-Object { $_ -notmatch 'not in the pack' }

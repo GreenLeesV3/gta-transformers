@@ -8,6 +8,7 @@ mod crowd;
 mod fight;
 mod grab;
 mod natives;
+mod phone;
 mod radio;
 mod script;
 #[cfg(test)]

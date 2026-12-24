@@ -22,10 +22,11 @@ impl F {
         let (mut d, mut m) = (vec![], vec![]);
         self.l.draws(&mut d, &mut m).unwrap();
         for d in d.iter().filter(|d| parts::is_part(d)) {
+            if m[d.first_matrix as usize..][..d.matrix_count as usize].iter().all(|m| parts::hidden(&glam::Mat4::from_cols_array(m))) { continue }
             let mirrored = parts::mirrors(&glam::Mat4::from_cols_array(&m[d.first_matrix as usize]));
             if self.meshes.insert((d.mesh, mirrored)) {
                 let (v, i) = self.l.mesh(d.mesh).unwrap();
-                for p in parts::split(d, &v, &i, mirrored) { if !self.models.contains(&p.name) && self.unknown.insert(p.name.clone()) { println!("    {}: {} is not in the pack ({} corners, revision {}, {:.2} m)", text(&s.phase), p.name, p.positions.len(), d.mesh_revision, p.radius) } }
+                for p in parts::split(d, &v, &i, mirrored) { if !self.models.contains(&p.name) && self.unknown.insert(p.name.clone()) { println!("    {}: {} is not in the pack ({} corners, revision {}, {:.1} m big)", text(&s.phase), p.name, p.positions.len(), d.mesh_revision, p.positions.iter().copied().reduce(Vec3::max).unwrap_or_default() - p.positions.iter().copied().reduce(Vec3::min).unwrap_or_default()) } }
             }
         }
         s
@@ -122,9 +123,10 @@ fn all() -> i32 {
             f.run(6, button::TRANSFORM); f.run(60, 0);
             f.l.take_released().unwrap();
         },
-        "bump" => {
-            f.home();
-            let car = fight::Someone { id: 1, middle: Vec3::new(0., -9., 0.7), half: 0.7, radius: 1., ahead: Vec3::X * 1.4, solid: true, near: false };
+        // Broadside and end on, from close by and at full speed. He stops, or a tall one runs over its roof; he is never in it.
+        "bump" => for (how, ahead, far) in [("broadside", Vec3::X, 9f32), ("broadside", Vec3::X, 30.), ("end on", Vec3::Y, 12.), ("end on", Vec3::Y, 30.)] {
+            f.home(); f.trace.clear();
+            let car = fight::Someone { id: 1, middle: Vec3::new(0., -far, 0.7), half: 0.7, radius: 1., ahead: ahead * 1.4, solid: true, near: false };
             f.targets = car.targets(Vec3::ZERO, fists).collect();
             f.l.set_camera(Some(&Camera { position: [0., 5., -10.], rotation: glam::Quat::from_rotation_y(std::f32::consts::PI).to_array(), fov: 0.9 })).unwrap();
             for _ in 0..90 {
@@ -132,7 +134,10 @@ fn all() -> i32 {
                 let p = Vec3::from(f.l.state().unwrap().position); f.trace.push((p, 0.));
             }
             let gap = f.trace.iter().map(|(p, _)| f.targets.iter().map(|t| (Vec3::from(t.position) - p).with_y(0.).length() - t.radius).fold(99., f32::min)).fold(99., f32::min);
-            ok(format!("he walks into a car: no closer than {gap:.2} m to its side, ends at {:.1?}", f.trace.last().unwrap().0), gap > 0.3 && gap < 3. && f.trace.last().unwrap().0.z < 9.);
+            // How far his feet are under its roof (1.4 m) while he is over it.
+            let deep = f.trace.iter().filter(|(p, _)| f.targets.iter().any(|t| (Vec3::from(t.position) - *p).with_y(0.).length() < t.radius)).map(|(p, _)| 1.4 - p.y).fold(f32::MIN, f32::max);
+            let (end, up) = (f.trace.last().unwrap().0, f.trace.iter().map(|t| t.0.y).fold(0f32, f32::max));
+            ok(format!("he runs into a car {far} m away, {how}: no closer than {gap:.2} m to its side, up to {up:.1} m high{}, ends at {end:.1?}", if deep > f32::MIN { format!(", over it with his feet {:.2} m above its roof at least", -deep) } else { String::new() }), if deep > f32::MIN { deep < 0.2 } else { gap > 0.3 && gap < 3. && end.z < far });
         },
         "shots" => for (name, b, slot, how) in [("fire 1", button::R2, 0, 0), ("fire 1", button::R2, 0, 1), ("fire 1", button::R2, 0, 2), ("fire 2", button::R1, 1, 0), ("fire 2", button::R1, 1, 1), ("fire 2", button::R1, 1, 2)].into_iter().filter(|s| a.get(5).is_none_or(|p| p.parse() == Ok(s.2))) {
             // At a wall, at a car, at a car he keeps his aim on.

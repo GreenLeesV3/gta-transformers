@@ -105,5 +105,11 @@ each of eight wild places. Before, every run hung for up to 5.4 s; now 0.0 s in 
 
 ## 13. A pole swung by a tall character passes over small targets
 
-* Not a fault. Starscream's swing hits someone 1.8 m tall only some 11 m away; at 5 and 8 m it goes over them **[measured with `tf-fight ... swing`]**. BumbleBee's hits at all three.
+* Not a fault. Starscream's and Blackout's swing hits someone 1.8 m tall only some 11 m away; at 5 and 8 m it goes over them **[measured with `tf-fight ... swing`]**. BumbleBee's hits at all three.
 * Fix idea: a rule that lets the swing count down to the ground. Here: left as it is.
+
+## 14. Under a ceiling he hangs until his jump is used up
+
+* A low roof stops him but not his speed: Starscream jumps 2.7 m, then stays at the ceiling for 0.8 s while the upward speed falls from 30 m/s to 0 **[measured with `tf-walk`,
+  between houses at -1, -777]**. He comes down by himself. Whether the original does the same is not known.
+* Fix idea: no more upward speed than he really moves, as already done for the sideways speed (9). Here: left as it is.

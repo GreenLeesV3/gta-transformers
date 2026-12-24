@@ -16,6 +16,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 typedef void (*KeyboardHandler)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
 typedef std::uint64_t UINT64_;
 #ifdef STAGE_DLL
@@ -41,6 +42,10 @@ EXPORT int worldGetAllObjects(int* out, int size) { int n = 0; for (auto& [id, t
 EXPORT int worldGetAllPeds(int* out, int) { return others(out); }
 EXPORT void keyboardHandlerRegister(KeyboardHandler k) { keys = k; }
 EXPORT void keyboardHandlerUnregister(KeyboardHandler) {}
+// What GTA's scripts share. The phone: whether it is up, which of its buttons is pressed now, the lit line, and how many lines its list has.
+static std::uint64_t shared[1 << 18];
+static int phone_up, phone_press, phone_lit, phone_rows, phone_words; static bool phone_row;
+EXPORT UINT64* getGlobalPtr(int k) { return k >= 0 && k < 1 << 18 ? &shared[k] : nullptr; }
 EXPORT void nativeInit(UINT64 h) { hash_ = h; count_ = 0; }
 EXPORT void nativePush64(UINT64 v) { args[count_++] = v; }
 static float fl(int k) { float v; memcpy(&v, &args[k], 4); return v; }
@@ -57,6 +62,12 @@ EXPORT PUINT64 nativeCall() {
     case IS_DISABLED_CONTROL_PRESSED: out[0] = args[1] > 200 && args[1] < 230 && pad >> (args[1] - 201) & 1; break;
     case GET_DISABLED_CONTROL_NORMAL: put(0, args[1] == 196 && pad >> 30 & 1 ? -1.f : 0.f); break;
     case GET_ENTITY_HEADING: put(0, heading); break;
+    case GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH: out[0] = phone_up; break;
+    case HAS_SCALEFORM_MOVIE_LOADED: case IS_SCALEFORM_MOVIE_METHOD_RETURN_VALUE_READY: out[0] = 1; break;
+    case BEGIN_SCALEFORM_MOVIE_METHOD: out[0] = 1; phone_words = 0; phone_row = !strcmp(reinterpret_cast<const char*>(args[1]), "SET_DATA_SLOT"); break;
+    case SCALEFORM_MOVIE_METHOD_ADD_PARAM_INT: if (phone_row && !phone_words++ && args[0] == 13) ++phone_rows; break;
+    case GET_SCALEFORM_MOVIE_METHOD_RETURN_VALUE_INT: out[0] = phone_lit; break;
+    case IS_CONTROL_JUST_PRESSED: out[0] = phone_press && args[1] == static_cast<UINT64>(phone_press); break;
     case TASK_STAND_STILL: told = true; break;
     case CLEAR_PED_TASKS_IMMEDIATELY: told = false; seat = 0; break;
     case CREATE_VEHICLE: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false, true }; out[0] = next; break;
@@ -92,6 +103,7 @@ EXPORT PUINT64 nativeCall() {
     case GET_SCRIPT_TASK_STATUS: out[0] = told ? 1 : 7; break;
     case IS_ENTITY_VISIBLE: out[0] = things.at(e).visible; break;
     case DOES_ENTITY_HAVE_PHYSICS: out[0] = 1; break;
+    case GET_ENTITY_HEIGHT_ABOVE_GROUND: put(0, things.at(e).at[2] - 13.9f); break;
     case GET_ENTITY_COORDS: for (int k = 0; k < 3; ++k) put(k, things.at(e).at[k]); break;
     case CREATE_OBJECT_NO_OFFSET: things[++next] = { { fl(1), fl(2), fl(3) }, true, true, false }; if (args[6]) copies.insert(next); out[0] = next; break;
     case DELETE_OBJECT: things.erase(*reinterpret_cast<int*>(args[0])); break;
@@ -121,7 +133,8 @@ extern "C" EXPORT void stage_frame() {
         const float x = -2 * c.turn[3] * c.turn[2], y = 1 - 2 * c.turn[2] * c.turn[2];
         float v = c.speed[0] * x + c.speed[1] * y;
         v = std::max(0.f, v + ((pad >> 7 & 1) ? 6.f : -3.f) * dt);
-        c.speed[0] = v * x; c.speed[1] = v * y; c.speed[2] = 0;
+        // The runway is flat: a helicopter lets itself down to it.
+        c.speed[0] = v * x; c.speed[1] = v * y; c.speed[2] = (pad >> 29 & 1) && c.at[2] > 14.6f ? -8.f : 0;
         for (int k = 0; k < 3; ++k) { c.at[k] += c.speed[k] * dt; things.at(7).at[k] = c.at[k]; }
     }
     if (things.count(50)) {
@@ -168,6 +181,28 @@ extern "C" EXPORT int stage_fight(int what, int ahead) {
     if (what == 14) { things.erase(ahead); return 0; }
     return what == 1 ? things.at(50).health : what == 2 ? bullets : p.health;
 }
+// 0: the phone is taken out, as the scripts of GTA 1.0.1158.16 leave it. 1: the ninth place is chosen, how many lines the app has then is 2.
+// 3: line `which` is lit and the button pressed; 4: the button is let go, 5: whether the phone was put away; that ends it.
+extern "C" EXPORT int stage_phone(int what, int which) {
+    const auto put = [](int at, const char* t) { strcpy_s(reinterpret_cast<char*>(shared + at), 32, t); };
+    if (what == 0) {
+        for (const auto [id, label, script, hash] : { std::tuple{ 0, "CELL_0", "appContacts", 0u }, std::tuple{ 1, "CELL_1", "appTextMessage", 0u } }) {
+            put(9510 + 15 * id, label); put(9515 + 15 * id, script);
+            unsigned n = hash; for (const char* c = script; *c; ++c) { n += static_cast<unsigned char>(tolower(*c)); n += n << 10; n ^= n >> 6; } n += n << 3; n ^= n >> 11; n += n << 15;
+            shared[9519 + 15 * id] = n;
+        }
+        put(21655, "Phone_SoundSet_Michael");
+        shared[9509] = 36; shared[10065] = shared[10103] = 9; shared[10141] = 1; shared[21646] = 4; shared[21647] = 3; shared[21667] = 6; shared[9502] = 1 << 14;
+        for (int k = 0; k < 8; ++k) shared[10104 + k] = 1;
+        shared[10112] = 0; phone_up = 1; phone_rows = 0;
+    }
+    if (what == 1) { shared[21669] = shared[10074]; shared[21667] = 7; shared[9502] |= 1 << 23; }
+    if (what == 2) return shared[9502] == 1 << 14 ? phone_rows : -1;
+    if (what == 3) { phone_lit = which; phone_press = 176; }
+    if (what == 4) phone_press = 0;
+    if (what == 5) { phone_up = 0; return shared[21667] == 3; }
+    return 0;
+}
 extern "C" EXPORT void stage_pad(unsigned b) { pad = b; }
 extern "C" EXPORT void stage_place(float x, float y, float z, float h) { auto& p = things.at(7); p.at[0] = x; p.at[1] = y; p.at[2] = z; heading = h; }
 /// How far the shown parts have moved since the last call, all together.
@@ -206,6 +241,8 @@ int main(int argc, char** argv) {
         std::vector<std::thread> threads;
         // Somewhere else, only to look at: walls make him uneven too.
         const bool elsewhere = argc > 7;
+        // A helicopter nobody steers hangs still, and should: his standing still counts until it has taken over.
+        const bool hovers = argc > 3 && !strcmp(argv[argc - 1], "Blackout");
         if (elsewhere) place(float(atof(argv[4])), float(atof(argv[5])), float(atof(argv[6])), float(atof(argv[7]))); else place(-1336.f, -3044.f, 14.9f, 240.f);
         run(30);
         key(VK_F9);
@@ -229,7 +266,7 @@ int main(int argc, char** argv) {
                 frame();
                 look(&shown, &all, &player, at);
                 if (begins < 0 && shown != parts) begins = k;
-                still = moved() < 1e-3f ? still + 1 : 0;
+                still = moved() < 1e-3f && !(hovers && car() == 2) ? still + 1 : 0;
                 longest = std::max(longest, still);
                 look(&shown, &all, &player, at);
                 const float d = std::hypot(at[0] - x[0], at[1] - x[1]) / dt; memcpy(x, at, 12);
@@ -255,7 +292,8 @@ int main(int argc, char** argv) {
         return bad;
     }
     if (!strcmp(argv[2], "air")) {
-        // Starscream over the runway: up as the jet, the robot in mid-air, the jet again before he is down, and another one in his place.
+        // Over the runway: up as the jet or the helicopter, the robot in mid-air, the jet again before he is down, and another one in his place.
+        const bool hovers = argc > 3 && !strcmp(argv[3], "Blackout");
         auto pad = reinterpret_cast<void (*)(unsigned)>(GetProcAddress(hook, "stage_pad"));
         auto place = reinterpret_cast<void (*)(float, float, float, float)>(GetProcAddress(hook, "stage_place"));
         auto car = reinterpret_cast<int (*)()>(GetProcAddress(hook, "stage_car"));
@@ -273,7 +311,7 @@ int main(int argc, char** argv) {
         float from[2]{ at[0], at[1] };
         pad(on | gas); run(120);
         sprintf_s(what, "GTA's plane %s, %.0f m up, %.0f m further on", car() == 2 ? "is flown" : "IS NOT FLOWN", at[2] - ground, std::hypot(at[0] - from[0], at[1] - from[1]));
-        check(what, car() == 2 && !shown && at[2] - ground > 12 && std::hypot(at[0] - from[0], at[1] - from[1]) > 40);
+        check(what, car() == 2 && !shown && at[2] - ground > 12 && std::hypot(at[0] - from[0], at[1] - from[1]) > (hovers ? 5 : 40));
         press(130);
         check("the robot in the air", car() == 1 && shown > 80);
         press(150);
@@ -283,6 +321,15 @@ int main(int argc, char** argv) {
         check(what, car() == 1 && shown > 80 && std::fabs(at[2] - ground) < 1.5f);
         press(150);
         check("the jet a third time", car() == 2 && !shown);
+        if (hovers) {
+            pad(on | 1u << 29); run(240); pad(on);
+            const float low = at[2] - ground;
+            press(20);
+            // He gets up from there: never in the ground, never thrown into the air.
+            float least = 99, most = -99; for (int k = 0; k < 150; ++k) { run(1); least = std::min(least, at[2] - ground); most = std::max(most, at[2] - ground); }
+            sprintf_s(what, "it has landed (%.1f m up), and the robot gets up from there: between %.1f and %.1f m", low, least, most);
+            check(what, low < 2.5f && car() == 1 && shown > 80 && least > -0.7f && std::fabs(at[2] - ground) < 1.5f);
+        }
         key(VK_F10);
         for (int k = 0; k < 200 && (run(10), player || !shown); ++k) {}
         run(60);
@@ -291,6 +338,26 @@ int main(int argc, char** argv) {
         key(VK_F9);
         run(30);
         check("he is gone", player && !all && std::fabs(at[2] - ground) < 1.5f);
+        printf("stage: %d failures\n", bad);
+        return bad;
+    }
+    if (!strcmp(argv[2], "phone")) {
+        // Chosen on the phone: one, then another in his place, then nobody.
+        auto phone = reinterpret_cast<int (*)(int, int)>(GetProcAddress(hook, "stage_phone"));
+        run(30);
+        char what[120]; int before = 0;
+        for (const int line : { 2, 0, 3 }) {
+            phone(0, 0); run(5); phone(1, 0); run(40);
+            sprintf_s(what, "the app is open, %d lines", phone(2, 0));
+            check(what, phone(2, 0) == (before ? 4 : 3) && player == !before);
+            phone(3, line); run(1); phone(4, 0); run(5);
+            check("the phone is put away", phone(5, 0));
+            for (int k = 0; k < 250 && (run(20), line == 3 ? !player : player || !shown); ++k) {}
+            run(60);
+            sprintf_s(what, "line %d", line);
+            check(what, line == 3 ? player && !all : !player && shown > 80 && shown != before);
+            before = shown;
+        }
         printf("stage: %d failures\n", bad);
         return bad;
     }
@@ -316,10 +383,10 @@ int main(int argc, char** argv) {
         check("someone in front of him is struck down", fight(1, 0) < 100);
         // He walks at a car, which GTA here does not move by itself.
         fight(7, 12);
-        pad(on | 1u << 30); run(260); pad(on); run(20);
-        char what[120]; sprintf_s(what, "a car in his way: he is %.1f m from its middle, it goes %.1f m/s, %d vanished", fight(9, 0) / 100., fight(8, 0) / 100., fight(6, 0));
-        // Starscream runs 28 m/s, and nothing slows a car down here.
-        check(what, fight(9, 0) > 200 && fight(9, 0) < (shown > 105 ? 700 : 4000) && fight(8, 0) > 20 && fight(6, 0) == 0);
+        pad(on | 1u << 30); int nearest = 1 << 30, over = 0; for (int k = 0; k < 260; ++k) { run(1); if (fight(11, 60) < -30) ++over; else nearest = std::min(nearest, fight(9, 0)); } pad(on); run(20);
+        char what[160]; sprintf_s(what, "a car in his way: he comes to %.1f m from its middle and is %d frames over its roof, it goes %.1f m/s, %d vanished", nearest / 100., over, fight(8, 0) / 100., fight(6, 0));
+        // The car here stays where it is. He stops at it, or a tall one runs over its roof; he is never in it.
+        check(what, nearest > 200 && nearest < 700 && fight(8, 0) > 20 && fight(6, 0) == 0);
         // He picks up what stands before him, and throws it.
         fight(14, 60); fight(14, 50);
         const unsigned grab = 1u << 1;

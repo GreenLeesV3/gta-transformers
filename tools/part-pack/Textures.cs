@@ -185,6 +185,26 @@ sealed class Textures
             }
         return Make(name, N, N, rgb);
     }
+    /// A helicopter's skin: the paint, worn, and over it the vents, handles and rivets that its second picture has **[that both lie on the same corners is guessed]**.
+    public string Panelled(Texture wear, Texture over, int slot)
+    {
+        var name = $"tfk_p_{over.Name.ToLowerInvariant()}_{slot}";
+        if (made.ContainsKey(name)) return name;
+        var (from, top, a, to) = (Pixels(wear), Pixels(over), Alpha(over), Slot(slot));
+        const int N = 1024;
+        var rgb = new byte[N * N * 3];
+        double usual = 0;
+        for (int i = 0; i < from.Length; i += 3 * 97) usual += from[i];
+        usual /= (from.Length + 3 * 97 - 1) / (3 * 97);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                int o = y * over.Height / N * over.Width + x * over.Width / N;
+                float k = 1 + ((float)(from[(y * wear.Height / N * wear.Width + x * wear.Width / N) * 3] / usual) - 1) * 1.2f, s = a[o] / 255f;
+                for (int c = 0; c < 3; c++) rgb[(y * N + x) * 3 + c] = (byte)Math.Clamp(to[c] * k * (1 - s) + top[o * 3 + c] * s, 0, 255);
+            }
+        return Make(name, N, N, rgb);
+    }
     /// The number plate as GTA writes it: letters from its own font, where carcols.ymt puts them.
     public string Plate(Texture plate, Texture font, string text)
     {

@@ -1,10 +1,10 @@
 # GTA Transformers
 
-Press a key in the story mode of **GTA V Enhanced** and become **BumbleBee** or **Starscream**. Run, jump, climb buildings, fight the police, throw cars,
-transform in the middle of a leap, and drive or fly off as a real GTA car or fighter jet.
+Press a key in the story mode of **GTA V Enhanced** and become **BumbleBee**, **Starscream** or **Blackout**. Run, jump, climb buildings, fight the police, throw cars,
+transform in the middle of a leap, and drive or fly off as a real GTA car, fighter jet or helicopter.
 
 They are the characters of *Transformers: The Game* (PC, 2007), with their own movement, animations, weapons and sounds, run inside GTA by the
-[tf2007-characters](https://github.com/GreenLeesV3/tf2007-characters) library. As a car or a jet each is one of GTA's own, with GTA's driving and
+[tf2007-characters](https://github.com/GreenLeesV3/tf2007-characters) library. As a vehicle each is one of GTA's own, with GTA's driving and
 flying, and the robot wears that vehicle's pieces, textures and paint.
 
 > **Story mode only, with BattlEye off. Never use it in GTA Online.**
@@ -24,6 +24,8 @@ flying, and the robot wears that vehicle's pieces, textures and paint.
 | A radio voice made of songs, and nobody at the wheel | played in the game |
 | His own weapon effects and sounds | in, not yet judged in the game |
 | Starscream: the robot, GTA's Raiju as his jet, its wings, fins and paint on him, changing in mid-air | played in the game |
+| Blackout: the robot, GTA's Iron Mule as his helicopter, its cockpit, engines, blades and paint on him | tested outside the game only |
+| An app on GTA's phone to choose who you are | tested outside the game only |
 | Lock-on that prefers who is near or shoots at you | tested outside the game only |
 | Other characters, shooting as a car | not yet |
 
@@ -48,7 +50,7 @@ ScriptHookV you download yourself; `Check-Setup.ps1` tells you where it goes. To
 
 ## Play
 
-Start Story Mode, stand outdoors on foot and press **F9**. F9 again turns you back. **F10** brings the next character.
+Start Story Mode, stand outdoors on foot and press **F9**. F9 again turns you back. **F10** brings the next character. The app *Transformers* on your phone does both.
 
 | Robot | Keyboard | Pad |
 |---|---|---|
@@ -60,7 +62,7 @@ Start Story Mode, stand outdoors on foot and press **F9**. F9 again turns you ba
 | Block, grab | Shift, Q | LT, B |
 | Transform | T | Y |
 
-As a car or a jet you have GTA's own controls; T or Y changes back. More in **[docs/PLAYING.md](docs/PLAYING.md)**: fighting, climbing, all settings, other cars.
+As a vehicle you have GTA's own controls; T or Y changes back. More in **[docs/PLAYING.md](docs/PLAYING.md)**: fighting, climbing, all settings, other cars.
 
 ## Documentation
 
@@ -78,7 +80,7 @@ As a car or a jet you have GTA's own controls; T or Y changes back. More in **[d
 
 | Folder | Contents |
 |---|---|
-| `crates/gta-transformers` | the plugin (ASI): player, camera, controls, fight, car |
+| `crates/gta-transformers` | the plugin (ASI): player, camera, controls, fight, vehicle, phone |
 | `crates/tf-host` | everything that needs no running game: the library's binding, GTA's collision, effects, test tools |
 | `tools/part-pack` | C#: turns the characters' parts and GTA's vehicles into an add-on pack |
 | `tools/world-export` | C#: reads GTA's collision map |

@@ -10,15 +10,22 @@ pub struct Car {
     rest: f32,
     /// How far its middle is ahead of his own car's, so that both stand on the same wheels.
     ahead: f32,
-    /// It is a plane.
+    /// It is a plane or a helicopter.
     flies: bool,
+    /// It is a helicopter; and whether its wheels are out.
+    hovers: bool,
+    wheels: bool,
     /// The room the robot needs above the ground.
     tall: f32,
 }
 /// Slower than this GTA's plane would drop out of the sky before the player has the stick in his hand (m/s) **[guessed]**.
 const FLIES: f32 = 55.;
-/// GTA's number for a landing gear that is in.
+/// GTA's numbers for a landing gear: going in, coming out, in.
+const GEAR_CLOSES: u64 = 1;
+const GEAR_OPENS: u64 = 2;
 const GEAR_IN: u64 = 3;
+/// A helicopter's wheels come out below the first height above the ground, and go in above the second.
+const WHEELS: [f32; 2] = [9., 14.];
 /// GTA's flag for a person who can be thrown through the windscreen.
 const THROUGH_WINDSCREEN: u64 = 32;
 /// GTA's number for the wheels' own colour.
@@ -31,7 +38,7 @@ impl Car {
         if !n.is(h::HAS_MODEL_LOADED, &[model]) { return None }
         let id = n.call(h::CREATE_VEHICLE, &[model, f(at.x), f(at.y), f(at.z), f(heading), 0, 0, 0]);
         if id == 0 { return None }
-        let (car, c) = (Self { id, rest: if config.body.flies { config.up } else { 0.6 }, ahead: config.ahead, flies: config.body.flies, tall: config.body.tall }, i(id));
+        let (car, c) = (Self { id, rest: if config.body.flies { config.up } else { 0.6 }, ahead: config.ahead, flies: config.body.flies, hovers: config.body.hovers, wheels: false, tall: config.body.tall }, i(id));
         car.park(n);
         // GTA, and other mods, leave it alone.
         n.call(h::SET_ENTITY_AS_MISSION_ENTITY, &[c, 1, 1]);
@@ -63,7 +70,10 @@ impl Car {
         if self.flies {
             // It does not come apart in the air, and GTA's weather does not shake it.
             n.call(h::SET_VEHICLE_CAN_BREAK, &[c, 0]);
-            n.call(h::SET_PLANE_TURBULENCE_MULTIPLIER, &[c, f(0.)]);
+            if self.hovers {
+                n.call(h::SET_HELI_TURBULENCE_SCALAR, &[c, f(0.)]);
+                n.call(h::SET_HELI_TAIL_BOOM_CAN_BREAK_OFF, &[c, 0]);
+            } else { n.call(h::SET_PLANE_TURBULENCE_MULTIPLIER, &[c, f(0.)]); }
             return;
         }
         n.call(h::SET_VEHICLE_NUMBER_PLATE_TEXT_INDEX, &[c, 0]);
@@ -101,15 +111,16 @@ impl Car {
         n.call(h::SET_PED_INTO_VEHICLE, &[p, c, i(-1)]);
         n.call(h::SET_VEHICLE_ENGINE_ON, &[c, 1, 1, 0]);
         let ahead = rotation * Vec3::Y;
-        let velocity = if self.flies { velocity + ahead * (FLIES - velocity.dot(ahead)).max(0.) } else { velocity };
+        let velocity = if self.flies && !self.hovers { velocity + ahead * (FLIES - velocity.dot(ahead)).max(0.) } else { velocity };
         if self.flies {
             n.call(h::CONTROL_LANDING_GEAR, &[c, GEAR_IN]);
-            // Straight back, not down: it may have hovered when he left it.
-            n.call(h::SET_VEHICLE_FLIGHT_NOZZLE_POSITION_IMMEDIATE, &[c, f(0.)]);
+            self.wheels = false;
+            // A helicopter is held up by its blades at once; a plane's nozzles point straight back, not down: it may have hovered when he left it.
+            if self.hovers { n.call(h::SET_HELI_BLADES_FULL_SPEED, &[c]); } else { n.call(h::SET_VEHICLE_FLIGHT_NOZZLE_POSITION_IMMEDIATE, &[c, f(0.)]); }
         }
         n.call(h::SET_ENTITY_VELOCITY, &[c, f(velocity.x), f(velocity.y), f(velocity.z)]);
         // This turns the wheels too, but takes away the rise or fall of a car in the air.
-        if stands || self.flies { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
+        if stands || (self.flies && !self.hovers) { n.call(h::SET_VEHICLE_FORWARD_SPEED, &[c, f(velocity.dot(rotation * Vec3::Y))]); }
         n.visible(self.id, true);
         Self::hide_driver(n, ped);
     }
@@ -127,7 +138,20 @@ impl Car {
     pub fn now(&self, n: &Natives) -> Carried {
         let rotation = n.rotation(self.id);
         let middle = n.vector(h::GET_ENTITY_COORDS, &[i(self.id), 1]);
-        Carried { ground: middle - rotation * Vec3::new(0., self.ahead, self.rest), rotation, velocity: n.vector(h::GET_ENTITY_VELOCITY, &[i(self.id)]) }
+        let mut ground = middle - rotation * Vec3::new(0., self.ahead, self.rest);
+        // One that has landed is lower than his own ever is: he must not stand up out of the ground.
+        if self.hovers && let Some(z) = n.ground(middle) && z < middle.z { ground.z = ground.z.max(z + 0.1) }
+        Carried { ground, rotation, velocity: n.vector(h::GET_ENTITY_VELOCITY, &[i(self.id)]) }
+    }
+    /// A helicopter's wheels, near the ground and away from it. In between they are the player's.
+    pub fn wheels(&mut self, n: &Natives) {
+        if !self.hovers { return }
+        let up = n.float(h::GET_ENTITY_HEIGHT_ABOVE_GROUND, &[i(self.id)]);
+        let out = up < WHEELS[usize::from(self.wheels)];
+        if up.is_finite() && out != self.wheels {
+            self.wheels = out;
+            n.call(h::CONTROL_LANDING_GEAR, &[i(self.id), if out { GEAR_OPENS } else { GEAR_CLOSES }]);
+        }
     }
     /// Whether the robot can stand up where the car is.
     pub fn room(&self, n: &Natives) -> bool {

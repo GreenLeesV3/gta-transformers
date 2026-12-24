@@ -1,7 +1,7 @@
 //! The script against a small GTA and a played engine. What matters most: the player always comes back whole.
 use crate::config::Config;
 use crate::controls::Keys;
-use crate::natives::{Natives, Vector, f, hash as h};
+use crate::natives::{Natives, READ, Vector, WRITE, f, hash as h, joaat};
 use crate::script::{Link, Model, Part, Pictures, Script};
 use glam::{Quat, Vec3};
 use std::cell::RefCell;
@@ -53,6 +53,13 @@ struct Gta {
     /// A ceiling this low over everything.
     ceiling: bool,
     given_away: usize,
+    gear: Vec<u64>,
+    /// The numbers GTA's scripts share, what the phone's picture was told, which of the phone's buttons are pressed now, and the lit line.
+    shared: HashMap<i32, u64>,
+    movie: Vec<(String, Vec<String>)>,
+    press: Vec<u64>,
+    lit: i32,
+    blades: usize,
     /// The player's most health, bullets fired in GTA (weapon, owner, from, to), crimes told.
     most: i32,
     bullets: Vec<(u64, i32, Vec3, Vec3)>,
@@ -96,6 +103,12 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
         seat: None,
         ceiling: false,
         given_away: 0,
+        gear: vec![],
+        shared: HashMap::new(),
+        movie: vec![],
+        press: vec![],
+        lit: 0,
+        blades: 0,
         no_cars: false,
         fixed: BTreeMap::new(),
         copies: None,
@@ -176,6 +189,8 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::SET_ENTITY_VELOCITY => { if g.fixed.contains_key(&e) { return [0; 3] } g.things.get_mut(&e).unwrap().speed = Vec3::new(v(1), v(2), v(3)); [0; 3] }
             // As in GTA: along its nose, whatever it did before.
             h::SET_VEHICLE_FORWARD_SPEED => { g.things.get_mut(&e).unwrap().speed = Vec3::Y * v(1); [0; 3] }
+            h::CONTROL_LANDING_GEAR => { g.gear.push(a[1]); [0; 3] }
+            h::SET_HELI_BLADES_FULL_SPEED => { g.blades += 1; [0; 3] }
             h::GET_ENTITY_VELOCITY => { let p = g.things[&e].speed; [f(p.x), f(p.y), f(p.z)] }
             h::GET_ENTITY_QUATERNION => { for (k, q) in [0., 0., 0., 1.].into_iter().enumerate() { unsafe { (a[k + 1] as *mut f32).write(q) } } [0; 3] }
             1 | 2 => {
@@ -234,6 +249,14 @@ fn gta() -> (Rc<RefCell<Gta>>, Natives) {
             h::GET_SHAPE_TEST_RESULT => { unsafe { (a[2] as *mut Vector).write(Vector::default()); (a[1] as *mut i32).write(i32::from(g.ceiling)) } [2, 0, 0] }
             h::GET_WATER_HEIGHT => { if let Some(z) = g.water { unsafe { (a[3] as *mut f32).write(z) } } one(g.water.is_some()) }
             h::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME => { let t = unsafe { std::ffi::CStr::from_ptr(a[0] as _) }.to_str().unwrap().into(); g.said.push(t); [0; 3] }
+            READ => [g.shared.get(&(a[0] as i32)).copied().unwrap_or(0), 0, 0],
+            WRITE => { g.shared.insert(a[0] as i32, a[1]); [0; 3] }
+            h::BEGIN_SCALEFORM_MOVIE_METHOD => { let t = unsafe { std::ffi::CStr::from_ptr(a[1] as _) }.to_str().unwrap().into(); g.movie.push((t, vec![])); one(true) }
+            h::SCALEFORM_MOVIE_METHOD_ADD_PARAM_INT => { let v = (a[0] as i32).to_string(); g.movie.last_mut().unwrap().1.push(v); [0; 3] }
+            h::END_TEXT_COMMAND_SCALEFORM_STRING => { let t = g.said.pop().unwrap(); g.movie.last_mut().unwrap().1.push(t); [0; 3] }
+            h::IS_SCALEFORM_MOVIE_METHOD_RETURN_VALUE_READY | h::HAS_SCALEFORM_MOVIE_LOADED => one(true),
+            h::GET_SCALEFORM_MOVIE_METHOD_RETURN_VALUE_INT => [g.lit as u32 as u64, 0, 0],
+            h::IS_CONTROL_JUST_PRESSED => one(g.press.contains(&a[1])),
             h::IS_PLAYER_BEING_ARRESTED => one(g.yes.contains(&hash) || a[1] == 1 && g.cuffs > 0),
             h::RESET_PLAYER_ARREST_STATE => { g.cuffs = g.cuffs.saturating_sub(1); [0; 3] }
             h::PREVENT_ARREST_STATE_THIS_FRAME => { g.prevented = true; [0; 3] }
@@ -664,6 +687,106 @@ fn a_plane_is_flown_by_gta_and_the_player_comes_down_to_the_street() {
     p.run(3);
     p.whole();
     assert!((p.g.borrow().things[&PED].at.z - 31.).abs() < 1.1, "{}", p.g.borrow().things[&PED].at);
+}
+#[test]
+fn a_helicopter_hovers_lands_and_lets_him_get_up_from_there() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    let part = |name: &str| Part { name: name.into(), offset: [1.8, 1.1], ..both().remove(1) };
+    p.s.cast(vec![part("Blackout")], 0);
+    (p.e.speed, p.e.fall) = (0., 3.);
+    p.begin();
+    p.g.borrow_mut().numbers.insert(h::GET_ENTITY_HEIGHT_ABOVE_GROUND, 17f32.to_bits() as i32);
+    p.press(60);
+    let id = p.g.borrow().seat.expect("he is the helicopter");
+    assert!(p.car().unwrap().speed.length() < 5., "it may stand still in the air: {}", p.car().unwrap().speed);
+    let gear = |p: &Play| p.g.borrow().gear.clone();
+    assert_eq!((gear(&p), p.g.borrow().blades), (vec![3], 1));
+    // Low: the wheels come out, once. A little higher they stay, up in the air they go in.
+    for (up, all) in [(8f32, vec![3, 2]), (12., vec![3, 2]), (15., vec![3, 2, 1]), (12., vec![3, 2, 1])] {
+        p.g.borrow_mut().numbers.insert(h::GET_ENTITY_HEIGHT_ABOVE_GROUND, up.to_bits() as i32);
+        p.run(5);
+        assert_eq!(gear(&p), all, "{up} m up");
+    }
+    // Landed it is lower than the library's: that one stays above the ground (30 m here).
+    p.g.borrow_mut().moves = true;
+    { let mut g = p.g.borrow_mut(); let t = g.things.get_mut(&id).unwrap(); (t.at.z, t.speed) = (30.6, Vec3::ZERO); }
+    p.run(5);
+    assert!(p.e.carried.is_some_and(|c| (c.ground.z - 30.1).abs() < 1e-3), "{:?}", p.e.carried);
+    p.tick(true);
+    p.run(3);
+    p.whole();
+}
+/// GTA's phone, as its scripts of this version leave it in the player's hand: the home screen, drawn, with eight apps.
+fn phone(p: &Play) {
+    let mut g = p.g.borrow_mut();
+    let mut put = |at: i32, t: &str| for (k, c) in t.bytes().chain([0]).collect::<Vec<_>>().chunks(8).enumerate() {
+        let mut b = [0u8; 8];
+        b[..c.len()].copy_from_slice(c);
+        g.shared.insert(at + k as i32, u64::from_le_bytes(b));
+    };
+    for (id, label, script) in [(0, "CELL_0", "appContacts"), (1, "CELL_1", "appTextMessage")] { put(9510 + id * 15, label); put(9515 + id * 15, script) }
+    put(21655, "Phone_SoundSet_Michael");
+    for (id, script) in [(0, "appContacts"), (1, "appTextMessage")] { g.shared.insert(9519 + id * 15, joaat(script)); }
+    g.shared.extend([(9509, 36), (10065, 9), (10103, 9), (10141, 1), (21646, 4), (21647, 3), (21667, 6), (21669, 0), (9502, 1 << 14)]);
+    for k in 0..8 { g.shared.insert(10104 + k, 1); }
+    g.numbers.insert(h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, 1);
+}
+/// The ninth place is chosen: GTA waits for the app's script.
+fn open_app(p: &mut Play) {
+    p.run(2);
+    { let mut g = p.g.borrow_mut(); let app = g.shared[&(10066 + 8)]; g.shared.insert(21669, app); g.shared.insert(21667, 7); *g.shared.get_mut(&9502).unwrap() |= 1 << 23; }
+    p.run(15);
+}
+fn press(p: &mut Play, control: u64) { p.g.borrow_mut().press = vec![control]; p.tick(false); p.g.borrow_mut().press.clear(); p.run(2) }
+#[test]
+fn he_is_chosen_on_the_phone() {
+    let (e, mut link) = engine();
+    let mut p = Play::new(&mut link, e);
+    p.s.cast(both(), 0);
+    p.e.parts = vec![(0, pose(1.)), (1, pose(2.)), (1, pose(3.))];
+    // Its memory is another version's: nothing is touched.
+    phone(&p);
+    p.g.borrow_mut().shared.insert(9509, 37);
+    let before = p.g.borrow().shared.clone();
+    p.run(5);
+    assert!(p.g.borrow().shared == before && p.g.borrow().movie.is_empty());
+    phone(&p);
+    p.run(2);
+    let cells = |p: &Play| p.g.borrow().movie.iter().filter(|(w, a)| w == "SET_DATA_SLOT" && a[0] == "1" && a[1] == "8" && a[4] == "Transformers").count();
+    assert_eq!((cells(&p), p.g.borrow().shared[&10112]), (1, 1));
+    // The home screen is drawn anew: so is ours, once. The story's own tracker in its place stays.
+    p.g.borrow_mut().shared.insert(10112, 0);
+    p.run(5);
+    assert_eq!(cells(&p), 2);
+    p.g.borrow_mut().movie.clear();
+    open_app(&mut p);
+    {
+        let g = p.g.borrow();
+        assert_eq!(g.shared[&9502], 1 << 14, "GTA waits no longer, and its other flags stay");
+        let rows: Vec<_> = g.movie.iter().filter(|(w, a)| w == "SET_DATA_SLOT" && a[0] == "13").map(|(_, a)| a[3].clone()).collect();
+        assert_eq!(rows, ["BumbleBee", "Starscream"]);
+    }
+    press(&mut p, 173);
+    assert_eq!(p.g.borrow().movie.last().unwrap(), &("SET_INPUT_EVENT".to_string(), vec!["3".to_string()]));
+    p.g.borrow_mut().lit = 1;
+    press(&mut p, 176);
+    assert_eq!(p.g.borrow().shared[&21667], 3, "the phone is put away");
+    p.g.borrow_mut().numbers.remove(&h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH);
+    p.run(10);
+    assert!(p.s.active() && p.e.who.last().unwrap() == "Starscream");
+    // As the robot: the same one changes nothing, the other one takes his place, the last line ends it.
+    for (line, who) in [(1, Some("Starscream")), (0, Some("BumbleBee")), (2, None)] {
+        phone(&p);
+        open_app(&mut p);
+        assert!(p.s.active() && p.g.borrow().movie.iter().any(|(_, a)| a.last().is_some_and(|t| t == "Back to normal")));
+        p.g.borrow_mut().lit = line;
+        press(&mut p, 176);
+        p.g.borrow_mut().numbers.remove(&h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH);
+        p.run(40);
+        assert_eq!(p.s.active().then(|| p.e.who.last().unwrap().as_str()), who);
+    }
+    p.whole();
 }
 #[test]
 fn the_other_key_brings_the_next_one() {

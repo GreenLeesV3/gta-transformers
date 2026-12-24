@@ -20,6 +20,7 @@ unsafe extern "C" {
     pub fn shv_pin() -> i32;
     fn shv_all(what: i32, out: *mut i32, size: i32) -> i32;
     fn shv_call(hash: u64, args: *const u64, count: u32) -> *const u64;
+    fn shv_global(index: i32) -> *mut u64;
 }
 /// The game's vector: every number has a slot of eight bytes.
 #[repr(C)]
@@ -49,6 +50,11 @@ pub fn joaat(name: &str) -> u64 {
 /// Asked of ScriptHookV itself. The number is what a played GTA hears.
 #[derive(Clone, Copy, PartialEq)]
 pub enum World { People = 1, Cars = 2, Things = 3 }
+/// What a played GTA hears when one of its scripts' numbers is read or written.
+#[cfg(not(feature = "asi"))]
+pub const READ: u64 = 4;
+#[cfg(not(feature = "asi"))]
+pub const WRITE: u64 = 5;
 pub struct Natives {
     thread: ThreadId,
     _local: PhantomData<Rc<()>>,
@@ -94,6 +100,21 @@ impl Natives {
         let count = unsafe { shv_all(what as i32, list.as_mut_ptr(), list.len() as i32) }.max(0) as usize;
         list.truncate(count);
         list
+    }
+    /// One of the numbers GTA's own scripts share. 0 when there is none.
+    pub fn global(&self, index: i32) -> u64 {
+        assert_eq!(self.thread, thread::current().id(), "a script's number asked for from another thread");
+        #[cfg(not(feature = "asi"))]
+        return (self.play)(READ, &[index as u64])[0];
+        #[cfg(feature = "asi")]
+        unsafe { let at = shv_global(index); if at.is_null() { 0 } else { at.read() } }
+    }
+    pub fn set_global(&self, index: i32, value: u64) {
+        assert_eq!(self.thread, thread::current().id(), "a script's number set from another thread");
+        #[cfg(not(feature = "asi"))]
+        (self.play)(WRITE, &[index as u64, value]);
+        #[cfg(feature = "asi")]
+        unsafe { let at = shv_global(index); if !at.is_null() { at.write(value) } }
     }
     /// A model's two far corners.
     pub fn size(&self, model: u64) -> [Vec3; 2] {
