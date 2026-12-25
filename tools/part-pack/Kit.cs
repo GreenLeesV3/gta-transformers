@@ -36,6 +36,8 @@ sealed class Kit
     public float Forward, Up;
     /// A plane: it has no road to stand on, and lies on his jet by its outline. `Up` is then from the place the library reports to GTA's.
     public readonly bool Flies;
+    /// The part with GTA's rotor, the hub of his own, and his blades.
+    public List<string> Rotor = new();
     /// How much bigger than a car.
     float scale = 1;
     readonly Dictionary<(string, string, string), Look> looks = new();
@@ -315,6 +317,8 @@ sealed class Kit
                 var most = piece.GroupBy(t => pick[t]).MaxBy(x => x.Sum(t => area[t]))!.Key;
                 foreach (var t in piece) pick[t] = most;
             }
+            // "turns": it sits on the piece of his that turns there, also when he wears that as a robot.
+            if (moment == "becomes_car" && recipe.TryGetProperty("turns", out var turns) && turns.TryGetProperty(g.Bone, out var head)) { OnAxle(g, Named(head).Single(), to); continue; }
             // A rotor goes round as one: with what lies nearest to its middle.
             if (g.Bone.StartsWith("rotor")) Array.Fill(pick, Nearest(grid, Fit(car.Bones[g.Bone].TranslationVector) / scale, Vector3.UnitZ));
             foreach (var x in Enumerable.Range(0, pick.Length).GroupBy(t => pick[t]))
@@ -334,6 +338,30 @@ sealed class Kit
         Console.WriteLine($"  {moment}: {made.Count} panels, {made.Values.Sum(m => m.Values.Sum(g => g.Index.Count)) / 3} triangles of GTA's car, {empty} panels without any");
         parts.RemoveAll(p => p.Geos.Count == 0);
     }
+    /// GTA's rotor on the flat round part that turns in his: its axle on that part's, or it would wobble, and as high as on GTA's vehicle.
+    void OnAxle(GameCar.Group g, Part part, Vector3 to)
+    {
+        var (_, q, p) = At("becomes_car").First(x => x.Part == part);
+        if (!axles.TryGetValue(part, out var a))
+        {
+            if (!Round(part, out var middle, out var axle, out _)) throw new Exception($"{part.Name} is not round");
+            (middle, axle) = (Turn(middle, q) + p, Turn(axle, q));
+            if (axle.Z < 0) axle = -axle;
+            // The blades are far out, all round: the thinnest direction of the whole is GTA's axle.
+            var all = car.Groups.Where(x => x.Bone == g.Bone && Seen(x)).SelectMany(x => x.P).ToList();
+            var own = Axes(all).MinBy(x => all.Max(v => Vector3.Dot(v, x)) - all.Min(v => Vector3.Dot(v, x)));
+            if (own.Z < 0) own = -own;
+            var hub = car.Bones[g.Bone].TranslationVector;
+            var there = hub + to;
+            axles[part] = a = (hub, Between(own, axle), middle + axle * ((there.Z - middle.Z) / axle.Z));
+            Console.WriteLine($"  {g.Bone}: on {part.Name}, turned {MathF.Acos(Math.Clamp(Vector3.Dot(own, axle), -1, 1)) * 180 / MathF.PI:0.0} degrees, its middle {(a.At - there).Length():0.00} m off GTA's");
+        }
+        var back = Quaternion.Invert(q);
+        var geos = new Dictionary<(Look, bool), Geo>();
+        Add(geos, g, Enumerable.Range(0, g.Index.Count / 3), v => Turn(Turn(v - a.Hub, a.Turn) + a.At - p, back), n => Turn(Turn(n, a.Turn), back), g.Shader.StartsWith("vehicle_paint"));
+        part.Geos.AddRange(geos.Values);
+    }
+    readonly Dictionary<Part, (Vector3 Hub, Quaternion Turn, Vector3 At)> axles = new();
     static (int, int, int) Cell(Vector3 p) => ((int)MathF.Floor(p.X / 0.1f), (int)MathF.Floor(p.Y / 0.1f), (int)MathF.Floor(p.Z / 0.1f));
     static Part? Nearest(Dictionary<(int, int, int), (Vector3 P, Vector3 N, Part Part)[]> grid, Vector3 p, Vector3 n)
     {
@@ -423,7 +451,8 @@ sealed class Kit
 
     // ---- the robot
 
-    IEnumerable<Part> Named(JsonElement list) => list.EnumerateArray().Select(x => x.GetString()!.TrimEnd('*')).SelectMany(n => { var f = parts.Where(p => p.Name.StartsWith(n)).ToList(); return f.Count == 1 ? f : throw new Exception($"{n}: {f.Count} parts"); });
+    IEnumerable<Part> Named(JsonElement list) => Named(list.EnumerateArray().Select(x => x.GetString()!));
+    IEnumerable<Part> Named(IEnumerable<string> list) => list.Select(x => x.TrimEnd('*')).SelectMany(n => { var f = parts.Where(p => p.Name.StartsWith(n)).ToList(); return f.Count == 1 ? f : throw new Exception($"{n}: {f.Count} parts"); });
     void Robot(List<GameCar.Group> wheel, float radius)
     {
         var wheels = Named(recipe.GetProperty("wheels")).ToList();
@@ -495,6 +524,12 @@ sealed class Kit
         }
         foreach (var (piece, of) in pieces) { of.Geos.AddRange(piece.Geos); parts.Remove(piece); }
         pieces.Clear();
+        // One blade is there twice, under two names.
+        if (recipe.TryGetProperty("same", out var same))
+            foreach (var x in same.EnumerateObject()) Named(new[] { x.Name }).Single().Geos = Named(new[] { x.Value.GetString()! }).Single().Geos.ToList();
+        // What the plugin has to know to fold his blades.
+        if (recipe.TryGetProperty("folds", out var folds))
+            Rotor = recipe.GetProperty("turns").EnumerateObject().SelectMany(x => Named(x.Value)).Concat(Named(folds.GetProperty("hub"))).Concat(Named(folds.GetProperty("blades"))).Select(p => p.Name).ToList();
         foreach (var x in recipe.GetProperty("extras").EnumerateArray()) Extra(x);
         foreach (var x in recipe.GetProperty("plates").EnumerateArray()) Number(x);
     }

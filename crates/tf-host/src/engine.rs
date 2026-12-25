@@ -6,6 +6,7 @@ use crate::body::Body;
 use crate::effects::{self, Sheet};
 use crate::fight::{Around, Blast, Blow, IMPACTS, Load};
 use crate::parts::{self, Pose};
+use crate::rotor::Rotor;
 use crate::space;
 use crate::world::{Patch, Reach, World};
 use glam::{Mat4, Quat, Vec3};
@@ -37,6 +38,8 @@ pub struct Settings {
     pub models: Vec<String>,
     /// Parts the pack leaves out on purpose; any other missing one is reported.
     pub gone: Vec<String>,
+    /// A helicopter's: the part with GTA's rotor, the one his own blades are hinged to, and the blades. Empty for anyone else.
+    pub rotor: Vec<String>,
     /// The textures of his effects in the pack; a sheet's picture is its place in this list, glows have their own.
     pub pictures: Vec<String>,
     /// How loud the original's sounds are, 0 to 1; 0: none.
@@ -47,7 +50,7 @@ pub struct Settings {
 
 /// What is another matter for each of them.
 #[derive(Clone, Debug)]
-pub struct Role { pub character: String, pub models: Vec<String>, pub gone: Vec<String>, pub pictures: Vec<String> }
+pub struct Role { pub character: String, pub models: Vec<String>, pub gone: Vec<String>, pub rotor: Vec<String>, pub pictures: Vec<String> }
 
 pub enum Job {
     /// From the next `Start` on he is this one.
@@ -188,6 +191,7 @@ struct Engine {
     settings: Settings,
     body: Body,
     index: HashMap<String, u32>,
+    rotor: Option<Rotor>,
     pictures: HashMap<String, u32>,
     events: Sender<Event>,
     library: Option<Library>,
@@ -239,16 +243,17 @@ fn start_map(root: PathBuf) -> Result<Map, String> {
 
 impl Engine {
     fn new(settings: Settings, events: Sender<Event>) -> Self {
-        let mut me = Self { body: Body::default(), index: HashMap::new(), pictures: HashMap::new(), events, library: None, map: None, names: vec![], session: None, unknown: BTreeSet::new(), draws: vec![], matrices: vec![], settings };
+        let mut me = Self { body: Body::default(), index: HashMap::new(), rotor: None, pictures: HashMap::new(), events, library: None, map: None, names: vec![], session: None, unknown: BTreeSet::new(), draws: vec![], matrices: vec![], settings };
         let s = &me.settings;
-        me.play(Role { character: s.character.clone(), models: s.models.clone(), gone: s.gone.clone(), pictures: s.pictures.clone() });
+        me.play(Role { character: s.character.clone(), models: s.models.clone(), gone: s.gone.clone(), rotor: s.rotor.clone(), pictures: s.pictures.clone() });
         me
     }
     fn play(&mut self, role: Role) {
         let places = |names: &[String]| names.iter().enumerate().map(|(i, n)| (n.clone(), i as u32)).collect();
         (self.index, self.pictures, self.body) = (places(&role.models), places(&role.pictures), Body::of(&role.character));
         self.unknown.clear();
-        (self.settings.character, self.settings.models, self.settings.gone, self.settings.pictures) = (role.character, role.models, role.gone, role.pictures);
+        self.rotor = Rotor::new(&role.rotor, |n| self.index.get(n).copied());
+        (self.settings.character, self.settings.models, self.settings.gone, self.settings.rotor, self.settings.pictures) = (role.character, role.models, role.gone, role.rotor, role.pictures);
     }
     fn tell(&self, e: Event) {
         let _ = self.events.send(e);
@@ -536,6 +541,7 @@ impl Engine {
         let driving = state.body != abi::body::ROBOT;
         // "transform_land": all robot, still falling or skidding.
         let form = match state.body { abi::body::ROBOT => Form::Robot, _ if phase == "transform_land" => Form::Robot, abi::body::TRANSFORMING => Form::Changing, _ if phase.starts_with("to_") => Form::Changing, _ => Form::Vehicle };
+        if let Some(r) = &mut self.rotor { r.turn(&mut out, step, form == Form::Changing, form == Form::Vehicle) }
         // Every few frames is enough: it only matters when he falls or leaves.
         s.looked += 1;
         if !s.field && (s.looked % 6 == 1 || s.lost > 0.) {

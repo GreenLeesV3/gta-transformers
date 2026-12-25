@@ -18,9 +18,10 @@ fn main() {
     let [dll, cache, map, parts, character, rest @ ..] = args.as_slice() else { panic!("tf-walk <dll> <cache dir> <map> <parts.json> <character> [place]") };
     let models: serde_json::Value = serde_json::from_slice(&std::fs::read(parts).unwrap()).unwrap();
     let gone = models["cars"][character]["gone"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+    let rotor = models["cars"][character]["rotor"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
     let pictures = models["effects"][character.as_str()]["pictures"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
     let models: Vec<String> = models[character].as_array().expect("the character is in the pack").iter().map(|p| p["name"].as_str().unwrap().into()).collect();
-    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone, pictures, volume: 0., jump: 1.25 });
+    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone, rotor, pictures, volume: 0., jump: 1.25 });
     jobs.send(Job::Load).unwrap();
     println!("loaded in {:.1} s", loop { match wait(&events) { Event::Ready { seconds } => break seconds, e => println!("{e:?}") } });
     let only: Option<usize> = rest.first().map(|r| r.parse().unwrap());

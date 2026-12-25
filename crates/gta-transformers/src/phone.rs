@@ -15,7 +15,8 @@ const FLAGS: i32 = 9502;
 const LOADING: u64 = 1 << 23;
 /// The list of all apps, in each: the name's label, its place, the script's name, its hash, the icon, the page, whether it is on.
 const APPS: i32 = 9509;
-const APP_COUNT: u64 = 36;
+/// All three lists have room for this many, also the two of which the home screen shows nine **[measured in the game]**.
+const ROOM: u64 = 37;
 const APP_SIZE: i32 = 15;
 /// Which app is in each of the nine places, and whether there is one.
 const PLACES: i32 = 10065;
@@ -61,36 +62,49 @@ pub struct Phone {
     app: Option<App>,
     /// It is in the player's hand: the buttons are the phone's.
     pub up: bool,
-    told: [bool; 2],
+    /// What was last said about it, so that it is said once. When it came up, and whether it was drawn there since, or that said.
+    told: String,
+    rose: Option<f64>,
+    drawn: bool,
     pub notes: Vec<String>,
 }
 impl Phone {
     /// Once a frame. `on`: who he is now. `names`: everybody.
     pub fn tick(&mut self, n: &Natives, now: f64, names: &[String], on: Option<usize>) -> Option<Choice> {
         self.up = n.call(h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, &[joaat("cellphone_flashhand")]) > 0;
-        if !self.up || names.is_empty() || n.is(h::NETWORK_IS_SESSION_STARTED, &[]) { self.app = None; return None }
+        if !self.up || names.is_empty() || n.is(h::NETWORK_IS_SESSION_STARTED, &[]) { (self.app, self.rose, self.drawn) = (None, None, false); return None }
         let movie = n.global(MOVIE) as i32;
         if movie == 0 || !n.is(h::HAS_SCALEFORM_MOVIE_LOADED, &[i(movie)]) { self.app = None; return None }
         if !self.fits(n) { return None }
         match n.global(STATE) {
-            RISES..=HOME => { self.app = None; self.place(n, movie); None }
+            RISES..=HOME => { self.app = None; self.place(n, movie); self.missing(n, now); None }
             IN_APP if n.global(STARTED) == OURS as u64 => self.run(n, movie, now, names, on),
             _ => { self.app = None; None }
         }
     }
+    fn tell(&mut self, what: String) { if self.told != what { self.told.clone_from(&what); self.notes.push(what) } }
     /// Whether everything is where it was in the version this was made for. Asked again every time: the memory is the story's, which can be loaded anew.
     fn fits(&mut self, n: &Natives) -> bool {
-        let sizes = [(APPS, APP_COUNT), (PLACES, 9), (TAKEN, 9)].iter().all(|(at, size)| n.global(*at) == *size);
-        let app = |id: i32, label: &str, script: &str| text(n, entry(id)) == label && text(n, entry(id) + 5) == script && n.global(entry(id) + 9) as u32 == joaat(script) as u32;
-        let fits = sizes && app(0, "CELL_0", "appContacts") && app(1, "CELL_1", "appTextMessage") && text(n, SOUNDS).starts_with("Phone_SoundSet")
-            && n.global(STATE) <= 10;
-        // Once each: that it is there, and that it is not.
-        if !std::mem::replace(&mut self.told[usize::from(fits)], true) {
-            self.notes.push(if fits { "the phone: the app is on it".into() } else {
-                format!("the phone of this version of GTA is another one: no app on it, the keys still work (lists {} {} {}, sounds {:?}, state {})", n.global(APPS), n.global(PLACES), n.global(TAKEN), text(n, SOUNDS), n.global(STATE))
-            });
+        let mut wrong = vec![];
+        let sizes = [APPS, PLACES, TAKEN].map(|at| n.global(at));
+        if sizes != [ROOM; 3] { wrong.push(format!("lists {sizes:?}")) }
+        for (id, label, script) in [(0, "CELL_0", "appContacts"), (1, "CELL_1", "appTextMessage")] {
+            let (l, s, hash) = (text(n, entry(id)), text(n, entry(id) + 5), n.global(entry(id) + 9) as u32);
+            if l != label || s != script || hash != joaat(script) as u32 { wrong.push(format!("app {id} {l:?} {s:?} {hash:08x}")) }
         }
-        fits
+        let (sounds, state) = (text(n, SOUNDS), n.global(STATE));
+        if !sounds.starts_with("Phone_SoundSet") { wrong.push(format!("sounds {sounds:?}")) }
+        if state > 10 { wrong.push(format!("state {state}")) }
+        if !wrong.is_empty() { self.tell(format!("the phone of this version of GTA is another one: no app on it, the keys still work ({})", wrong.join(", "))) }
+        wrong.is_empty()
+    }
+    /// It has been up for a while, and nothing was drawn: why, for the log.
+    fn missing(&mut self, n: &Natives, now: f64) {
+        let since = *self.rose.get_or_insert(now);
+        if self.drawn || now - since < 2. { return }
+        // Once each time it is taken out.
+        self.drawn = true;
+        self.tell(format!("the phone: the app has no place on it (state {}, page {}, lit {}, places taken {:?}, in the ninth {})", n.global(STATE), n.global(PAGE), n.global(LIT), (1..10).map(|k| n.global(TAKEN + k)).collect::<Vec<_>>(), n.global(PLACES + 1 + PLACE)));
     }
     /// Into the free place of the home screen, each time the phone has drawn it anew.
     fn place(&mut self, n: &Natives, movie: i32) {
@@ -107,6 +121,8 @@ impl Phone {
         n.set_global(TAKEN + 1 + PLACE, 1);
         say(n, movie, c"SET_DATA_SLOT", &[Num(PLACES_VIEW), Num(PLACE), Num(ICON), Num(0), Text("Transformers"), Num(255)]);
         say(n, movie, c"DISPLAY_VIEW", &[Num(PLACES_VIEW), Num(n.global(LIT) as i32)]);
+        self.drawn = true;
+        self.tell("the phone: the app is on it".into());
     }
     fn run(&mut self, n: &Natives, movie: i32, now: f64, names: &[String], on: Option<usize>) -> Option<Choice> {
         if self.app.is_none() {
@@ -122,6 +138,7 @@ impl Phone {
             say(n, movie, c"SET_HEADER", &[Text("Transformers")]);
             // Choose, back, and nothing in the middle.
             for (key, seen, icon) in [(2, 1, 2), (3, 1, 4), (1, 0, 1)] { say(n, movie, c"SET_SOFT_KEYS", &[Num(key), Num(seen), Num(icon)]) }
+            self.tell(format!("the phone: the app is open, {} lines", rows.len()));
             self.app = Some(App { since: now, rows, on, asked: None });
             return None;
         }

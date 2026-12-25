@@ -14,7 +14,7 @@ fn main() {
     let n = |k: usize, or: usize| rest.get(k).map_or(or, |s| s.parse().unwrap());
     let pack: serde_json::Value = serde_json::from_slice(&std::fs::read(parts).unwrap()).unwrap();
     let models = pack[character].as_array().expect("the character is in the pack").iter().map(|p| p["name"].as_str().unwrap().into()).collect();
-    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone: vec![], pictures: vec![], volume: 0., jump: 1.25 });
+    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone: vec![], rotor: vec![], pictures: vec![], volume: 0., jump: 1.25 });
     jobs.send(Job::Load).unwrap();
     let mut bad = 0;
     for k in (n(0, 0)..PLACES.len() * 8).step_by(n(1, 1)) {

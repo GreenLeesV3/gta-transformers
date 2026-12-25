@@ -1,5 +1,6 @@
-//! `tf-poses <dll> <cache dir> <character> <out.json>`: where every part stands as a robot, at both ends of a change of form, and as a car.
+//! `tf-poses <dll> <cache dir> <character> <out.json> [film.json]`: where every part stands as a robot, at both ends of a change of form, and as a car.
 //! `height`: how high above that ground the place is that the library reports for him, at each of them.
+//! `film.json`: the same at every step of both changes, to look at.
 //! For tools/part-pack: parts that lie on each other at those moments are the same piece. GTA axes, from the ground under him, facing +Y.
 use glam::{Mat4, Quat};
 use serde_json::json;
@@ -8,7 +9,7 @@ use tf_host::{parts, space};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, dll, cache, character, out] = args.as_slice() else { return Err("tf-poses <dll> <cache dir> <character> <out.json>".into()) };
+    let [_, dll, cache, character, out, film @ ..] = args.as_slice() else { return Err("tf-poses <dll> <cache dir> <character> <out.json> [film.json]".into()) };
     let run = |e: tf_host::abi::Error| e.to_string();
     let lib = Library::load(dll.as_ref()).map_err(run)?;
     lib.open_game(None, cache).map_err(run)?;
@@ -46,6 +47,7 @@ fn main() -> Result<(), String> {
         Ok(())
     };
     let mut poses = serde_json::Map::new();
+    let mut frames = vec![];
     step(2., 0, false)?;
     poses.insert("robot".into(), look()?);
     for (first, last, rest) in [("leaves_robot", "becomes_car", "car"), ("leaves_car", "becomes_robot", "robot_again")] {
@@ -59,6 +61,7 @@ fn main() -> Result<(), String> {
                 (before, high) = (look()?, height()?);
                 if !seen { poses.insert(first.into(), before.clone()); }
                 seen = true;
+                if !film.is_empty() { frames.push(json!([first, k, before])) }
             } else if seen { break }
         }
         if !seen { return Err(format!("{first}: he did not change")) }
@@ -69,6 +72,7 @@ fn main() -> Result<(), String> {
         poses.insert(rest.into(), look()?);
         heights.insert(rest.into(), height()?);
     }
+    if let Some(f) = film.first() { std::fs::write(f, serde_json::to_vec(&frames).unwrap()).map_err(|e| e.to_string())? }
     poses.insert("height".into(), json!(heights));
     lib.close().map_err(run)?;
     for (n, l) in &poses { println!("{n}: {}", l.as_array().map_or(l.to_string(), |l| format!("{} parts", l.len()))) }

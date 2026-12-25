@@ -192,7 +192,7 @@ extern "C" EXPORT int stage_phone(int what, int which) {
             shared[9519 + 15 * id] = n;
         }
         put(21655, "Phone_SoundSet_Michael");
-        shared[9509] = 36; shared[10065] = shared[10103] = 9; shared[10141] = 1; shared[21646] = 4; shared[21647] = 3; shared[21667] = 6; shared[9502] = 1 << 14;
+        shared[9509] = shared[10065] = shared[10103] = 37; shared[10141] = 1; shared[21646] = 4; shared[21647] = 3; shared[21667] = 6; shared[9502] = 1 << 14;
         for (int k = 0; k < 8; ++k) shared[10104 + k] = 1;
         shared[10112] = 0; phone_up = 1; phone_rows = 0;
     }

@@ -21,9 +21,10 @@ fn main() {
     let [dll, cache, map, parts, character, place @ ..] = args.as_slice() else { panic!("tf-smooth <dll> <cache dir> <map> <parts.json> <character> [x,y,z]") };
     let models: serde_json::Value = serde_json::from_slice(&std::fs::read(parts).unwrap()).unwrap();
     let gone = models["cars"][character]["gone"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+    let rotor = models["cars"][character]["rotor"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
     let pictures = models["effects"][character.as_str()]["pictures"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
     let models: Vec<String> = models[character].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().into()).collect();
-    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone, pictures, volume: 0., jump: 1.25 });
+    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models, gone, rotor, pictures, volume: 0., jump: 1.25 });
     let at = place.first().map_or(Vec3::new(-1336., -3044., 13.9), |p| { let v: Vec<f32> = p.split(',').map(|n| n.parse().unwrap()).collect(); Vec3::from_slice(&v) });
     jobs.send(Job::Load).unwrap();
     jobs.send(Job::Start { epoch: 1, at, heading: 0. }).unwrap();

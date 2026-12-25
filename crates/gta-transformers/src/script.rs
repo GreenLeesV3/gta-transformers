@@ -49,6 +49,8 @@ pub struct Part {
     pub name: String,
     pub models: Vec<Model>,
     pub gone: Vec<String>,
+    /// A helicopter's rotor, its hub and his own blades, as the engine wants them.
+    pub rotor: Vec<String>,
     /// His effects: GTA's dictionary, and the pictures in it.
     pub dictionary: String,
     pub pictures: Vec<String>,
@@ -243,7 +245,7 @@ impl<'a> Script<'a> {
         [self.config.ahead, self.config.up] = p.offset;
         self.voice = p.voice.take();
         (self.props, self.pictures) = (props(&p.models), Pictures::new(&p.dictionary, &p.pictures));
-        self.role = Some(Box::new(Role { character: p.name.clone(), models: p.models.iter().map(|m| m.name.clone()).collect(), gone: p.gone.clone(), pictures: p.pictures.clone() }));
+        self.role = Some(Box::new(Role { character: p.name.clone(), models: p.models.iter().map(|m| m.name.clone()).collect(), gone: p.gone.clone(), rotor: p.rotor.clone(), pictures: p.pictures.clone() }));
     }
     /// The key for the next one. If somebody is there, the next one takes his place.
     pub fn next(&mut self, now: f64) {

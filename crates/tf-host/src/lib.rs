@@ -5,5 +5,6 @@ pub mod effects;
 pub mod engine;
 pub mod fight;
 pub mod parts;
+pub mod rotor;
 pub mod space;
 pub mod world;

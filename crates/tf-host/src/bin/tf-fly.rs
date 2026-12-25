@@ -42,7 +42,7 @@ impl Run {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [dll, cache, map, character, place @ ..] = args.as_slice() else { panic!("tf-fly <dll> <cache dir> <map> <character> [x,y,z]") };
-    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models: vec![], gone: vec![], pictures: vec![], volume: 0., jump: 1.25 });
+    let (jobs, events) = spawn(Settings { library: dll.into(), cache: cache.into(), map: map.into(), character: character.clone(), models: vec![], gone: vec![], rotor: vec![], pictures: vec![], volume: 0., jump: 1.25 });
     let at = place.first().map_or(Vec3::new(-1336., -3044., 13.9), |p| { let v: Vec<f32> = p.split(',').map(|n| n.parse().unwrap()).collect(); Vec3::from_slice(&v) });
     jobs.send(Job::Load).unwrap();
     jobs.send(Job::Start { epoch: 1, at, heading: 0. }).unwrap();
@@ -116,7 +116,7 @@ fn main() {
     r.change(Form::Vehicle, 0., None);
     r.wrong(falling > -3. || r.last.position.z < from - 150., format!("he fell at {:.0} m/s and is the jet {:.0} m lower", -falling, from - r.last.position.z));
     println!("another one takes his place:");
-    r.jobs.send(Job::Become(Box::new(Role { character: "BumbleBee".into(), models: vec![], gone: vec![], pictures: vec![] }))).unwrap();
+    r.jobs.send(Job::Become(Box::new(Role { character: "BumbleBee".into(), models: vec![], gone: vec![], rotor: vec![], pictures: vec![] }))).unwrap();
     r.jobs.send(Job::Start { epoch: 1, at, heading: 0. }).unwrap();
     r.last = r.next();
     r.change(Form::Vehicle, ground, None);

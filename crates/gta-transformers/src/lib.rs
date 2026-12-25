@@ -102,7 +102,7 @@ mod plugin {
             let effects = &list["effects"][&name];
             let pictures = texts(&effects["pictures"]);
             if pictures.is_empty() { log(&format!("the parts pack has no effects for {name}: his shots are not seen")) }
-            Part { voice: voice_of(home, &config, &name), models, gone: texts(&car["gone"]), dictionary: effects["dictionary"].as_str().unwrap_or_default().into(), pictures, offset, name }
+            Part { voice: voice_of(home, &config, &name), models, gone: texts(&car["gone"]), rotor: texts(&car["rotor"]), dictionary: effects["dictionary"].as_str().unwrap_or_default().into(), pictures, offset, name }
         }).collect();
         for f in ["scene.json", "instances.jsonl", "materials.json"] {
             if !Path::new(&config.map).join(f).is_file() { return Err(format!("the map folder in config.ini is not complete: {}/{f}", config.map)) }
@@ -149,6 +149,7 @@ mod plugin {
             character: config.character.clone(),
             models: vec![],
             gone: vec![],
+            rotor: vec![],
             pictures: vec![],
             volume: if config.sound { config.volume } else { 0. },
             jump: config.jump,

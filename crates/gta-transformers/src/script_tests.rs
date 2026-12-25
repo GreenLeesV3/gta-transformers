@@ -647,7 +647,7 @@ fn a_car_in_the_air_keeps_flying() {
 }
 /// BumbleBee and Starscream, as from the pack.
 fn both() -> Vec<Part> {
-    [("BumbleBee", "tf_b", [0.1, 0.]), ("Starscream", "tf_s", [2.3, 0.7])].into_iter().map(|(name, model, offset)| Part { name: name.into(), models: vec![Model { name: "tf_a".into(), count: 1 }, Model { name: model.into(), count: 20 }], gone: vec![], dictionary: "tfx".into(), pictures: vec!["one".into()], offset, voice: None }).collect()
+    [("BumbleBee", "tf_b", [0.1, 0.]), ("Starscream", "tf_s", [2.3, 0.7])].into_iter().map(|(name, model, offset)| Part { name: name.into(), models: vec![Model { name: "tf_a".into(), count: 1 }, Model { name: model.into(), count: 20 }], gone: vec![], rotor: vec![], dictionary: "tfx".into(), pictures: vec!["one".into()], offset, voice: None }).collect()
 }
 #[test]
 fn a_plane_is_flown_by_gta_and_the_player_comes_down_to_the_street() {
@@ -728,7 +728,7 @@ fn phone(p: &Play) {
     for (id, label, script) in [(0, "CELL_0", "appContacts"), (1, "CELL_1", "appTextMessage")] { put(9510 + id * 15, label); put(9515 + id * 15, script) }
     put(21655, "Phone_SoundSet_Michael");
     for (id, script) in [(0, "appContacts"), (1, "appTextMessage")] { g.shared.insert(9519 + id * 15, joaat(script)); }
-    g.shared.extend([(9509, 36), (10065, 9), (10103, 9), (10141, 1), (21646, 4), (21647, 3), (21667, 6), (21669, 0), (9502, 1 << 14)]);
+    g.shared.extend([(9509, 37), (10065, 37), (10103, 37), (10141, 1), (21646, 4), (21647, 3), (21667, 6), (21669, 0), (9502, 1 << 14)]);
     for k in 0..8 { g.shared.insert(10104 + k, 1); }
     g.numbers.insert(h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, 1);
 }
@@ -747,7 +747,7 @@ fn he_is_chosen_on_the_phone() {
     p.e.parts = vec![(0, pose(1.)), (1, pose(2.)), (1, pose(3.))];
     // Its memory is another version's: nothing is touched.
     phone(&p);
-    p.g.borrow_mut().shared.insert(9509, 37);
+    p.g.borrow_mut().shared.insert(9509, 38);
     let before = p.g.borrow().shared.clone();
     p.run(5);
     assert!(p.g.borrow().shared == before && p.g.borrow().movie.is_empty());

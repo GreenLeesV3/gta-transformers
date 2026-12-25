@@ -55,7 +55,7 @@ static class Build
                 kit.Run();
                 var gone = before.Except(parts.Select(p => p.Name)).ToList();
                 var (paint, stripes) = (look.Paint.Select(b => (int)b), look.Stripes.Select(b => (int)b));
-                cars[character] = kit.Flies ? new { model = look.Model, flies = true, forward = kit.Forward, up = kit.Up, paint, stripes, gone } : new { model = look.Model, forward = kit.Forward, paint, stripes, gone };
+                cars[character] = kit.Flies ? new { model = look.Model, flies = true, forward = kit.Forward, up = kit.Up, paint, stripes, gone, rotor = kit.Rotor } : new { model = look.Model, forward = kit.Forward, paint, stripes, gone };
             }
             foreach (var p in parts) foreach (var g in p.Geos) g.Shader = g.Look == null ? textures.Shader(p.Source) : textures.Shader(g.Look);
             if (Environment.GetEnvironmentVariable("KIT_PREVIEW") != null) Preview(Path.Combine(folder, "preview.json"), parts, textures);

@@ -134,7 +134,13 @@ and the robot wears that vehicle's textures so both forms belong together.
   fitted. The cockpit's halves are on his chest, the engines, sponsons and tail on shoulders and arms, the rotor's cap on the hub, a blade on each of his six. `free` lets a
   panel have its own size in every direction, `least` says how small it may get, `with` cuts a piece out together with another.
 * **39 of his parts are both robot and helicopter;** the other two characters share none. Those keep their own shape in the change, or scraps of the Iron Mule hang on the robot.
-* **His blades.** Six of them are only seen in the change and as the helicopter; the turning ones and the chassis are always hidden **[measured with `tf-fight`]**.
+* **His blades.** The six on his back are the robot's own; the turning ones and the chassis are always hidden **[measured with `tf-fight`]**.
+* **One rotor at a time.** The first version had GTA's rotor on whatever panel lay nearest; it was there before his own blades were gone, and tumbled **[seen in the game]**. The
+  original spreads his blades, drops them, and a sixtieth of a second later shows a flat round part that turns in their place until he is the helicopter. `turns` in the kit puts GTA's
+  rotor on that part, its axle on the part's: they differ by 1.0 degree and 7 cm **[measured]**.
+  On the way back the original has no blades until 0.3 s after he stands; then they are there spread, and he folds them. `rotor.rs` fills that in: as soon as the part they are hinged to
+  is there, his own blades take over from GTA's rotor and run down. `tf-rotor` counts the rotors in every frame.
+  His blades are shorter than GTA's (7 m and 12 m) and one fewer, so where one takes over from the other the size jumps.
 
 ## The app on GTA's phone
 
@@ -146,7 +152,8 @@ copy of these, version 1.0.1158.16 **[measured]**; none of it is in this project
   goes back from it by itself.
 * Opened, GTA asks for a script of the app's name and waits. There is none; the plugin takes the waiting back and draws the list with the phone's own calls.
 * **These numbers move with every version of GTA.** Before anything is touched, the plugin looks for marks around them: the sizes of three lists, the names, scripts and hashes of two
-  apps, the name of the phone's sounds, and states that make sense. If one is missing there is no app, and `log.txt` says so.
+  apps, the name of the phone's sounds, and states that make sense. All three lists have room for 37 **[measured in the game]**; the scripts only show how far they go through them,
+  36 and 9, which the first version took for the sizes, and so it left the app away. If one is missing there is no app, and `log.txt` says so.
 * While he is the robot, GTA's controls are off but for the pause menu and the phone. **[That GTA takes the phone out for the hidden player still has to be seen in the game.]**
 * Others have done this before, for contacts and apps of their own: [iFruitAddon2](https://github.com/Bob74/iFruitAddon2) (MIT) and
   [iFruit Jailbreak](https://github.com/sruckstar/iFruitJailbreak). No code of theirs is used; that a missing script is harmless is known from the second.
