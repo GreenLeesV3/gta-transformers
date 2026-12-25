@@ -12,11 +12,11 @@ pub enum Choice { Be(usize), Normal }
 
 /// Whether an app is being loaded: this bit of these flags.
 const FLAGS: i32 = 9502;
-const LOADING: u64 = 1 << 23;
+const LOADING: i32 = 1 << 23;
 /// The list of all apps, in each: the name's label, its place, the script's name, its hash, the icon, the page, whether it is on.
 const APPS: i32 = 9509;
 /// All three lists have room for this many, also the two of which the home screen shows nine **[measured in the game]**.
-const ROOM: u64 = 37;
+const ROOM: i32 = 37;
 const APP_SIZE: i32 = 15;
 /// Which app is in each of the nine places, and whether there is one.
 const PLACES: i32 = 10065;
@@ -30,10 +30,10 @@ const STATE: i32 = 21667;
 const STARTED: i32 = 21669;
 
 /// The phone's states: put away; from here on it is up; its home screen; in an app.
-const AWAY: u64 = 3;
-const RISES: u64 = 4;
-const HOME: u64 = 6;
-const IN_APP: u64 = 7;
+const AWAY: i32 = 3;
+const RISES: i32 = 4;
+const HOME: i32 = 6;
+const IN_APP: i32 = 7;
 
 /// In Story Mode only one mission's tracker ever comes here.
 const PLACE: i32 = 8;
@@ -73,12 +73,12 @@ impl Phone {
     pub fn tick(&mut self, n: &Natives, now: f64, names: &[String], on: Option<usize>) -> Option<Choice> {
         self.up = n.call(h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, &[joaat("cellphone_flashhand")]) > 0;
         if !self.up || names.is_empty() || n.is(h::NETWORK_IS_SESSION_STARTED, &[]) { (self.app, self.rose, self.drawn) = (None, None, false); return None }
-        let movie = n.global(MOVIE) as i32;
+        let movie = n.global(MOVIE);
         if movie == 0 || !n.is(h::HAS_SCALEFORM_MOVIE_LOADED, &[i(movie)]) { self.app = None; return None }
         if !self.fits(n) { return None }
         match n.global(STATE) {
             RISES..=HOME => { self.app = None; self.place(n, movie); self.missing(n, now); None }
-            IN_APP if n.global(STARTED) == OURS as u64 => self.run(n, movie, now, names, on),
+            IN_APP if n.global(STARTED) == OURS => self.run(n, movie, now, names, on),
             _ => { self.app = None; None }
         }
     }
@@ -94,7 +94,7 @@ impl Phone {
         }
         let (sounds, state) = (text(n, SOUNDS), n.global(STATE));
         if !sounds.starts_with("Phone_SoundSet") { wrong.push(format!("sounds {sounds:?}")) }
-        if state > 10 { wrong.push(format!("state {state}")) }
+        if !(0..=10).contains(&state) { wrong.push(format!("state {state}")) }
         if !wrong.is_empty() { self.tell(format!("the phone of this version of GTA is another one: no app on it, the keys still work ({})", wrong.join(", "))) }
         wrong.is_empty()
     }
@@ -109,18 +109,18 @@ impl Phone {
     /// Into the free place of the home screen, each time the phone has drawn it anew.
     fn place(&mut self, n: &Natives, movie: i32) {
         // GTA has not drawn its own yet, shows another page, or needs the place itself.
-        if n.global(TAKEN + 1) == 0 || n.global(PAGE) != 1 || n.global(TAKEN + 1 + PLACE) != 0 || n.global(LIT) > PLACE as u64 { return }
+        if n.global(TAKEN + 1) == 0 || n.global(PAGE) != 1 || n.global(TAKEN + 1 + PLACE) != 0 || !(0..=PLACE).contains(&n.global(LIT)) { return }
         let at = entry(OURS);
         let mut name = [0u8; 16];
         name[..SCRIPT.len()].copy_from_slice(SCRIPT);
-        for (k, half) in name.chunks_exact(8).enumerate() { n.set_global(at + 5 + k as i32, u64::from_le_bytes(half.try_into().expect("eight"))) }
-        let hash = joaat(std::str::from_utf8(SCRIPT).expect("plain letters"));
+        for (k, half) in name.chunks_exact(8).enumerate() { n.set_slot(at + 5 + k as i32, u64::from_le_bytes(half.try_into().expect("eight"))) }
+        let hash = joaat(std::str::from_utf8(SCRIPT).expect("plain letters")) as u32 as i32;
         // In no place of its own accord: GTA would draw it with a name it does not know.
-        for (k, v) in [(4, i(-99)), (9, hash), (10, i(ICON)), (11, 1), (12, 1), (13, 0), (14, 0)] { n.set_global(at + k, v) }
-        n.set_global(PLACES + 1 + PLACE, OURS as u64);
+        for (k, v) in [(4, -99), (9, hash), (10, ICON), (11, 1), (12, 1), (13, 0), (14, 0)] { n.set_global(at + k, v) }
+        n.set_global(PLACES + 1 + PLACE, OURS);
         n.set_global(TAKEN + 1 + PLACE, 1);
         say(n, movie, c"SET_DATA_SLOT", &[Num(PLACES_VIEW), Num(PLACE), Num(ICON), Num(0), Text("Transformers"), Num(255)]);
-        say(n, movie, c"DISPLAY_VIEW", &[Num(PLACES_VIEW), Num(n.global(LIT) as i32)]);
+        say(n, movie, c"DISPLAY_VIEW", &[Num(PLACES_VIEW), Num(n.global(LIT))]);
         self.drawn = true;
         self.tell("the phone: the app is on it".into());
     }
@@ -176,7 +176,7 @@ impl Phone {
 fn entry(app: i32) -> i32 { APPS + 1 + app * APP_SIZE }
 /// A short text among the globals: at most 16 letters here.
 fn text(n: &Natives, at: i32) -> String {
-    let bytes: Vec<u8> = (0..4).flat_map(|k| n.global(at + k).to_le_bytes()).take_while(|c| *c != 0).collect();
+    let bytes: Vec<u8> = (0..4).flat_map(|k| n.slot(at + k).to_le_bytes()).take_while(|c| *c != 0).collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 enum Word<'a> { Num(i32), Text(&'a str) }

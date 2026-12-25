@@ -717,6 +717,8 @@ fn a_helicopter_hovers_lands_and_lets_him_get_up_from_there() {
     p.run(3);
     p.whole();
 }
+/// What GTA has in the upper half of a number's slot.
+const JUNK: u64 = 593 << 32;
 /// GTA's phone, as its scripts of this version leave it in the player's hand: the home screen, drawn, with eight apps.
 fn phone(p: &Play) {
     let mut g = p.g.borrow_mut();
@@ -727,15 +729,16 @@ fn phone(p: &Play) {
     };
     for (id, label, script) in [(0, "CELL_0", "appContacts"), (1, "CELL_1", "appTextMessage")] { put(9510 + id * 15, label); put(9515 + id * 15, script) }
     put(21655, "Phone_SoundSet_Michael");
-    for (id, script) in [(0, "appContacts"), (1, "appTextMessage")] { g.shared.insert(9519 + id * 15, joaat(script)); }
-    g.shared.extend([(9509, 37), (10065, 37), (10103, 37), (10141, 1), (21646, 4), (21647, 3), (21667, 6), (21669, 0), (9502, 1 << 14)]);
-    for k in 0..8 { g.shared.insert(10104 + k, 1); }
+    for (id, script) in [(0, "appContacts"), (1, "appTextMessage")] { g.shared.insert(9519 + id * 15, JUNK | joaat(script)); }
+    g.shared.extend([(9509, 37), (10065, 37), (10103, 37), (10141, 1), (21646, 4), (21647, 3), (21667, 6), (21669, 0), (9502, 1 << 14)].map(|(at, v)| (at, JUNK | v)));
+    for k in 0..8 { g.shared.insert(10104 + k, JUNK | 1); }
+    g.shared.insert(10112, JUNK);
     g.numbers.insert(h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH, 1);
 }
 /// The ninth place is chosen: GTA waits for the app's script.
 fn open_app(p: &mut Play) {
     p.run(2);
-    { let mut g = p.g.borrow_mut(); let app = g.shared[&(10066 + 8)]; g.shared.insert(21669, app); g.shared.insert(21667, 7); *g.shared.get_mut(&9502).unwrap() |= 1 << 23; }
+    { let mut g = p.g.borrow_mut(); let app = g.shared[&(10066 + 8)]; g.shared.insert(21669, app); g.shared.insert(21667, JUNK | 7); *g.shared.get_mut(&9502).unwrap() |= 1 << 23; }
     p.run(15);
 }
 fn press(p: &mut Play, control: u64) { p.g.borrow_mut().press = vec![control]; p.tick(false); p.g.borrow_mut().press.clear(); p.run(2) }
@@ -747,23 +750,23 @@ fn he_is_chosen_on_the_phone() {
     p.e.parts = vec![(0, pose(1.)), (1, pose(2.)), (1, pose(3.))];
     // Its memory is another version's: nothing is touched.
     phone(&p);
-    p.g.borrow_mut().shared.insert(9509, 38);
+    p.g.borrow_mut().shared.insert(9509, JUNK | 38);
     let before = p.g.borrow().shared.clone();
     p.run(5);
     assert!(p.g.borrow().shared == before && p.g.borrow().movie.is_empty());
     phone(&p);
     p.run(2);
     let cells = |p: &Play| p.g.borrow().movie.iter().filter(|(w, a)| w == "SET_DATA_SLOT" && a[0] == "1" && a[1] == "8" && a[4] == "Transformers").count();
-    assert_eq!((cells(&p), p.g.borrow().shared[&10112]), (1, 1));
+    assert_eq!((cells(&p), p.g.borrow().shared[&10112]), (1, JUNK | 1));
     // The home screen is drawn anew: so is ours, once. The story's own tracker in its place stays.
-    p.g.borrow_mut().shared.insert(10112, 0);
+    p.g.borrow_mut().shared.insert(10112, JUNK);
     p.run(5);
     assert_eq!(cells(&p), 2);
     p.g.borrow_mut().movie.clear();
     open_app(&mut p);
     {
         let g = p.g.borrow();
-        assert_eq!(g.shared[&9502], 1 << 14, "GTA waits no longer, and its other flags stay");
+        assert_eq!(g.shared[&9502], JUNK | 1 << 14, "GTA waits no longer, and its other flags stay");
         let rows: Vec<_> = g.movie.iter().filter(|(w, a)| w == "SET_DATA_SLOT" && a[0] == "13").map(|(_, a)| a[3].clone()).collect();
         assert_eq!(rows, ["BumbleBee", "Starscream"]);
     }
@@ -771,7 +774,7 @@ fn he_is_chosen_on_the_phone() {
     assert_eq!(p.g.borrow().movie.last().unwrap(), &("SET_INPUT_EVENT".to_string(), vec!["3".to_string()]));
     p.g.borrow_mut().lit = 1;
     press(&mut p, 176);
-    assert_eq!(p.g.borrow().shared[&21667], 3, "the phone is put away");
+    assert_eq!(p.g.borrow().shared[&21667], JUNK | 3, "the phone is put away");
     p.g.borrow_mut().numbers.remove(&h::GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH);
     p.run(10);
     assert!(p.s.active() && p.e.who.last().unwrap() == "Starscream");

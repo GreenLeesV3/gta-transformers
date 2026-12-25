@@ -101,15 +101,19 @@ impl Natives {
         list.truncate(count);
         list
     }
-    /// One of the numbers GTA's own scripts share. 0 when there is none.
-    pub fn global(&self, index: i32) -> u64 {
+    /// One of the numbers GTA's own scripts share. 0 when there is none. A number fills the lower half of its slot; in the upper half is whatever was
+    /// there before **[measured in the game]**.
+    pub fn global(&self, index: i32) -> i32 { self.slot(index) as u32 as i32 }
+    pub fn set_global(&self, index: i32, value: i32) { self.set_slot(index, self.slot(index) >> 32 << 32 | i(value)) }
+    /// The whole slot, for texts.
+    pub fn slot(&self, index: i32) -> u64 {
         assert_eq!(self.thread, thread::current().id(), "a script's number asked for from another thread");
         #[cfg(not(feature = "asi"))]
         return (self.play)(READ, &[index as u64])[0];
         #[cfg(feature = "asi")]
         unsafe { let at = shv_global(index); if at.is_null() { 0 } else { at.read() } }
     }
-    pub fn set_global(&self, index: i32, value: u64) {
+    pub fn set_slot(&self, index: i32, value: u64) {
         assert_eq!(self.thread, thread::current().id(), "a script's number set from another thread");
         #[cfg(not(feature = "asi"))]
         (self.play)(WRITE, &[index as u64, value]);

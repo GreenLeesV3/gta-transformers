@@ -184,23 +184,25 @@ extern "C" EXPORT int stage_fight(int what, int ahead) {
 // 0: the phone is taken out, as the scripts of GTA 1.0.1158.16 leave it. 1: the ninth place is chosen, how many lines the app has then is 2.
 // 3: line `which` is lit and the button pressed; 4: the button is let go, 5: whether the phone was put away; that ends it.
 extern "C" EXPORT int stage_phone(int what, int which) {
+    // A number fills half its slot; GTA has this in the other half.
+    constexpr std::uint64_t junk = 593ull << 32;
     const auto put = [](int at, const char* t) { strcpy_s(reinterpret_cast<char*>(shared + at), 32, t); };
     if (what == 0) {
         for (const auto [id, label, script, hash] : { std::tuple{ 0, "CELL_0", "appContacts", 0u }, std::tuple{ 1, "CELL_1", "appTextMessage", 0u } }) {
             put(9510 + 15 * id, label); put(9515 + 15 * id, script);
             unsigned n = hash; for (const char* c = script; *c; ++c) { n += static_cast<unsigned char>(tolower(*c)); n += n << 10; n ^= n >> 6; } n += n << 3; n ^= n >> 11; n += n << 15;
-            shared[9519 + 15 * id] = n;
+            shared[9519 + 15 * id] = junk | n;
         }
         put(21655, "Phone_SoundSet_Michael");
-        shared[9509] = shared[10065] = shared[10103] = 37; shared[10141] = 1; shared[21646] = 4; shared[21647] = 3; shared[21667] = 6; shared[9502] = 1 << 14;
-        for (int k = 0; k < 8; ++k) shared[10104 + k] = 1;
-        shared[10112] = 0; phone_up = 1; phone_rows = 0;
+        shared[9509] = shared[10065] = shared[10103] = junk | 37; shared[10141] = junk | 1; shared[21646] = junk | 4; shared[21647] = junk | 3; shared[21667] = junk | 6; shared[9502] = junk | 1 << 14;
+        for (int k = 0; k < 8; ++k) shared[10104 + k] = junk | 1;
+        shared[10112] = junk; phone_up = 1; phone_rows = 0;
     }
-    if (what == 1) { shared[21669] = shared[10074]; shared[21667] = 7; shared[9502] |= 1 << 23; }
-    if (what == 2) return shared[9502] == 1 << 14 ? phone_rows : -1;
+    if (what == 1) { shared[21669] = shared[10074]; shared[21667] = junk | 7; shared[9502] |= 1 << 23; }
+    if (what == 2) return static_cast<int>(shared[9502]) == 1 << 14 ? phone_rows : -1;
     if (what == 3) { phone_lit = which; phone_press = 176; }
     if (what == 4) phone_press = 0;
-    if (what == 5) { phone_up = 0; return shared[21667] == 3; }
+    if (what == 5) { phone_up = 0; return static_cast<int>(shared[21667]) == 3; }
     return 0;
 }
 extern "C" EXPORT void stage_pad(unsigned b) { pad = b; }
