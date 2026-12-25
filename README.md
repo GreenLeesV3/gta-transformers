@@ -25,7 +25,7 @@ flying, and the robot wears that vehicle's pieces, textures and paint.
 | His own weapon effects and sounds | in, not yet judged in the game |
 | Starscream: the robot, GTA's Raiju as his jet, its wings, fins and paint on him, changing in mid-air | played in the game |
 | Blackout: the robot, GTA's Iron Mule as his helicopter, its cockpit, engines, blades and paint on him | played in the game |
-| An app on GTA's phone to choose who you are | tested outside the game only |
+| An app on GTA's phone to choose who you are | played in the game |
 | Lock-on that prefers who is near or shoots at you | tested outside the game only |
 | Other characters, shooting as a car | not yet |
 

@@ -155,7 +155,7 @@ copy of these, version 1.0.1158.16 **[measured]**; none of it is in this project
   apps, the name of the phone's sounds, and states that make sense. All three lists have room for 37 **[measured in the game]**; the scripts only show how far they go through them,
   36 and 9, which the first version took for the sizes, and so it left the app away. A number fills only the lower half of its slot of eight bytes, and
   the upper half holds leftovers **[measured in the game]**: read whole, the page "1" was 2546915606529, and the second version stayed away too. If one is missing there is no app, and `log.txt` says so.
-* While he is the robot, GTA's controls are off but for the pause menu and the phone. **[That GTA takes the phone out for the hidden player still has to be seen in the game.]**
+* While he is the robot, GTA's controls are off but for the pause menu and the phone. GTA takes the phone out for the hidden player too **[seen in the game]**.
 * Others have done this before, for contacts and apps of their own: [iFruitAddon2](https://github.com/Bob74/iFruitAddon2) (MIT) and
   [iFruit Jailbreak](https://github.com/sruckstar/iFruitJailbreak). No code of theirs is used; that a missing script is harmless is known from the second.
 
